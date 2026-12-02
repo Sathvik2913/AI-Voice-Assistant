@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS v0.1</title>
+<style>
+:root{color-scheme:dark;--line:#29415d;--blue:#4ca3ff;--muted:#9db0c7}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0,#142c49 0,#07111f 48%);color:#eaf3ff;font:15px/1.5 Segoe UI,Arial,sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:32px 18px}header{display:flex;align-items:center;gap:14px;margin-bottom:22px}
+.orb{width:48px;height:48px;border:1px solid var(--blue);border-radius:50%;box-shadow:0 0 24px #267dcc88,inset 0 0 18px #267dcc55;display:grid;place-items:center;color:#8dc8ff;font-size:23px}
+h1{margin:0;letter-spacing:3px;font-size:23px}.sub{color:var(--muted);font-size:12px}.status{margin-left:auto;color:#8de0b0;font-size:12px}
+.panel{background:#0d1b2cdd;border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 18px 55px #0005}
+.toolbar{padding:14px 18px;border-bottom:1px solid var(--line);color:var(--muted);display:flex;justify-content:space-between;font-size:12px}
+#chat{height:440px;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+.msg{max-width:85%;padding:12px 15px;border-radius:13px;white-space:pre-wrap;overflow-wrap:anywhere}.user{align-self:flex-end;background:#174779;border:1px solid #2e6ca9}.bot{align-self:flex-start;background:#14263b;border:1px solid var(--line)}
+.label{display:block;color:#8bbce9;font-size:10px;letter-spacing:1px;margin-bottom:4px}
+.composer{padding:16px;display:flex;gap:10px;border-top:1px solid var(--line)}input{flex:1;min-width:0;background:#071321;color:#fff;border:1px solid var(--line);border-radius:10px;padding:13px;outline:none}
+input:focus{border-color:var(--blue)}button{background:#1677cf;color:white;border:0;border-radius:10px;padding:0 22px;font-weight:600;cursor:pointer}button:disabled{opacity:.5;cursor:wait}
+.hint{color:var(--muted);font-size:12px;padding:0 18px 16px}.actions{color:#9bd6b0;font-size:12px;margin-top:7px}
+@media(max-width:600px){#chat{height:60vh}.msg{max-width:95%}.status{display:none}}
+</style></head>
+<body><div class="wrap">
+<header><div class="orb">✦</div><div><h1>J.A.R.V.I.S.</h1><div class="sub">PERSONAL AI SYSTEM · VERSION 0.1</div></div><div class="status" id="status">● CONNECTING</div></header>
+<section class="panel"><div class="toolbar"><span>COMMAND CONSOLE</span><span>LOCAL DEVICE · 127.0.0.1</span></div>
+<div id="chat"><div class="msg bot"><span class="label">JARVIS</span>Systems initialized. I am ready for your instructions.</div></div>
+<form class="composer" id="form"><input id="message" autocomplete="off" maxlength="2000" placeholder="Enter a command for JARVIS..." required><button id="send" type="submit">SEND</button></form>
+<div class="hint">Try: “Open Notepad” · “Open Calculator” · “Show my system status”</div></section></div>
+<script>
+const chat=document.getElementById('chat'),form=document.getElementById('form'),input=document.getElementById('message'),send=document.getElementById('send'),statusEl=document.getElementById('status');
+function addMessage(who,text,actions=[]){const box=document.createElement('div');box.className='msg '+(who==='YOU'?'user':'bot');const label=document.createElement('span');label.className='label';label.textContent=who;const body=document.createElement('div');body.textContent=text;box.append(label,body);if(actions.length){const details=document.createElement('div');details.className='actions';details.textContent='Executed: '+actions.map(a=>a.tool).join(', ');box.append(details)}chat.append(box);chat.scrollTop=chat.scrollHeight}
+async function checkHealth(){try{const r=await fetch('/api/health'),d=await r.json();statusEl.textContent=d.ai_configured?'● ONLINE · '+d.model:'● API KEY REQUIRED';statusEl.style.color=d.ai_configured?'#8de0b0':'#ffd27d'}catch{statusEl.textContent='● OFFLINE';statusEl.style.color='#ff9292'}}
+form.addEventListener('submit',async e=>{e.preventDefault();const message=input.value.trim();if(!message)return;addMessage('YOU',message);input.value='';send.disabled=true;send.textContent='...';try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Request failed');addMessage('JARVIS',d.reply,d.actions||[])}catch(err){addMessage('SYSTEM',err.message)}finally{send.disabled=false;send.textContent='SEND';input.focus()}});
+checkHealth();
+</script></body></html>

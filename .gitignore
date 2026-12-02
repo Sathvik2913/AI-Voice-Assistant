@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# JARVIS project
+.venv/
+.env
+data/*.db
+logs/*.log
+# Office lock files
+~$*
