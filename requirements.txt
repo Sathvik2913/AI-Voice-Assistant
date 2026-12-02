@@ -14,3 +14,4 @@ numpy>=2.0,<3.0
 faster-whisper>=1.2,<2.0
 onnxruntime>=1.20,<2.0
 pywin32>=306; sys_platform == "win32"
+python-docx>=1.1,<2.0          # read .docx documents (tools/files.py)

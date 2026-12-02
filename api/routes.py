@@ -11,7 +11,9 @@ from pydantic import BaseModel, Field
 from ai.gemini_client import GeminiAssistant, friendly_error
 from config import settings
 from core.events import bus
+from core.reminders import ReminderScheduler
 from memory.database import initialize_database, save_chat, get_recent_chats
+from tools.productivity import planner_snapshot
 from tools.registry import TOOL_DECLARATIONS
 from tools.system import get_live_stats
 
@@ -23,6 +25,7 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 class Services:
     assistant = None      # GeminiAssistant shared by text chat and voice (one memory)
     voice = None          # VoiceService
+    reminders = None      # ReminderScheduler
 
 
 services = Services()
@@ -41,7 +44,11 @@ async def lifespan(app):
         services.voice = VoiceService(bus, services.assistant)
         if settings.voice_autostart:
             services.voice.start()
+    services.reminders = ReminderScheduler(
+        bus, announce=lambda text: services.voice is not None and services.voice.announce(text))
+    services.reminders.start()
     yield
+    services.reminders.stop()
     if services.voice is not None:
         services.voice.stop()
 
@@ -117,6 +124,11 @@ def system_stats():
 @app.get("/api/tools")
 def available_tools():
     return {"tools": [{"name": d.name, "description": d.description} for d in TOOL_DECLARATIONS]}
+
+
+@app.get("/api/planner")
+def planner():
+    return planner_snapshot()
 
 
 @app.get("/api/history")

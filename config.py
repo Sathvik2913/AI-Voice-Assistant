@@ -14,6 +14,9 @@ class Settings:
     max_tool_rounds = int(os.getenv("MAX_TOOL_ROUNDS", "4"))
     # Start listening for "Hey JARVIS" as soon as the dashboard server starts.
     voice_autostart = os.getenv("VOICE_AUTOSTART", "false").strip().lower() in ("1", "true", "yes")
+    # Wikipedia's API policy requires contact details (an email or URL) in the
+    # User-Agent; Wikipedia lookups are disabled until this is set.
+    wikipedia_contact = os.getenv("WIKIPEDIA_CONTACT", "").strip()
 
     @property
     def database_path(self):

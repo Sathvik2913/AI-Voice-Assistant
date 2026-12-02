@@ -52,6 +52,10 @@ input:focus{border-color:var(--blue)}
 .log.ok{border-color:var(--ok)}.log.fail,.log.error{border-color:var(--bad)}.log.reminder{border-color:var(--warn)}
 .log pre{margin:4px 0 0;white-space:pre-wrap;color:var(--muted);font:11px Consolas,monospace;max-height:120px;overflow:auto}
 .empty{color:var(--muted);font-size:12px;text-align:center;padding:18px}
+h4{margin:14px 0 6px;font-size:12px;letter-spacing:1px;color:#8bbce9}.hint{color:var(--muted);font-size:11px}
+.item{display:flex;gap:8px;align-items:baseline;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px;background:#0b1828}
+.item .meta{margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap}.item .num{color:var(--muted);font-size:11px}
+.item.done{opacity:.5;text-decoration:line-through}
 @media(max-width:1100px){main{grid-template-columns:1fr;height:auto}.panel{min-height:300px}}
 </style>
 </head>
@@ -93,9 +97,16 @@ input:focus{border-color:var(--blue)}
 
   <!-- Right: tabs -->
   <section class="panel">
-    <div class="tabs" id="tabs"><button data-tab="activity" class="on">ACTIVITY</button></div>
+    <div class="tabs" id="tabs"><button data-tab="activity" class="on">ACTIVITY</button><button data-tab="planner">PLANNER</button></div>
     <div class="pb">
       <div class="tab on" id="tab-activity"><div id="log"><div class="empty">Tool actions, reminders and alerts appear here.</div></div></div>
+      <div class="tab" id="tab-planner">
+        <button class="secondary" id="btnNotify" style="width:100%;margin-bottom:12px">Show reminders as desktop notifications</button>
+        <h4>⏰ Reminders</h4><div id="plReminders"></div>
+        <h4>✅ Tasks</h4><div id="plTasks"></div>
+        <h4>📝 Notes</h4><div id="plNotes"></div>
+        <p class="hint">Ask JARVIS: “remind me in 20 minutes to stretch”, “add a task to pay rent by Friday”, “note that the Wi-Fi password is on the router”.</p>
+      </div>
     </div>
   </section>
 </main>
@@ -237,13 +248,47 @@ $("tabs").addEventListener("click", e => {
   (window.JARVIS_TAB_OPENED || {})[b.dataset.tab]?.();
 });
 
+// ---------- planner (v0.5) ----------
+function items(box, rows, render, emptyText) {
+  box.replaceChildren();
+  if (!rows.length) { box.append(el("div", "empty", emptyText)); return; }
+  for (const r of rows) box.append(render(r));
+}
+function item(num, text, meta, extra = "") {
+  const row = el("div", "item " + extra);
+  row.append(el("span", "num", "#" + num), el("span", null, text));
+  if (meta) row.append(el("span", "meta", meta));
+  return row;
+}
+async function refreshPlanner() {
+  try {
+    const p = await api("/api/planner");
+    items($("plReminders"), p.reminders, r => item(r.id, r.message, r.due), "No upcoming reminders.");
+    items($("plTasks"), p.tasks, t => item(t.id, t.title, t.due_date ? "due " + t.due_date : "", t.done ? "done" : ""), "No open tasks.");
+    items($("plNotes"), p.notes, n => item(n.id, n.text, n.saved), "No notes yet.");
+  } catch {}
+}
+window.JARVIS_TAB_OPENED = {planner: refreshPlanner};
+handlers.planner_changed = refreshPlanner;
+handlers.reminder = e => {
+  addMsg("system", "⏰ " + e.text);
+  addLog("reminder", e.missed ? "Missed reminder" : "Reminder", e.message, e.time);
+  if (window.Notification && Notification.permission === "granted") new Notification("JARVIS", {body: e.text});
+};
+$("btnNotify").onclick = async () => {
+  if (!window.Notification) return systemMsg("This browser doesn't support notifications.");
+  const p = await Notification.requestPermission();
+  $("btnNotify").textContent = p === "granted" ? "Desktop notifications are on" : "Notifications blocked in browser settings";
+};
+if (window.Notification && Notification.permission === "granted") $("btnNotify").textContent = "Desktop notifications are on";
+
 // ---------- start ----------
 (async () => {
   try {
     const s = await api("/api/state");
     voice = s.voice; $("model").textContent = s.ai_configured ? s.model : "API KEY MISSING";
   } catch {}
-  renderVoice(); connect(); refreshStats(); setInterval(refreshStats, 3000);
+  renderVoice(); connect(); refreshStats(); setInterval(refreshStats, 3000); refreshPlanner();
 })();
 </script>
 </body>

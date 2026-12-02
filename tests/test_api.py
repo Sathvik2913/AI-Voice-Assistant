@@ -107,6 +107,15 @@ def test_state_and_system_stats(client):
     assert 0 <= stats["cpu_percent"] <= 100 and 0 <= stats["ram_percent"] <= 100
 
 
+def test_planner_endpoint(client, monkeypatch, tmp_path):
+    from memory import database as db
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "p.db"))
+    db.initialize_database()
+    db.add_note("hello")
+    p = client.get("/api/planner").json()
+    assert p["notes"][0]["text"] == "hello" and p["tasks"] == [] and p["reminders"] == []
+
+
 def test_tools_list_comes_from_registry(client):
     names = {t["name"] for t in client.get("/api/tools").json()["tools"]}
     assert {"open_application", "get_system_status"} <= names

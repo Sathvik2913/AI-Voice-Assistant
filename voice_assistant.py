@@ -553,8 +553,14 @@ class VoiceAssistant:
 
 
 def main():
+    from core.events import bus
+    from core.reminders import ReminderScheduler
+
     try:
-        VoiceAssistant().run()
+        voice = VoiceAssistant()
+        reminders = ReminderScheduler(bus, announce=lambda text: voice.controls.put(("announce", text)) or True)
+        reminders.start()
+        voice.run()
     except KeyboardInterrupt:
         print("\nJARVIS voice assistant stopped.")
 
