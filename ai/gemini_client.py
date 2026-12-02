@@ -1,3 +1,5 @@
+import threading
+
 from google import genai
 from google.genai import types
 from config import settings
@@ -10,7 +12,14 @@ Never claim an action succeeded unless its tool result confirms it.
 Never request passwords, API keys, or secrets.
 Do not attempt arbitrary shell commands, PowerShell, deletion, administrator access,
 or actions outside the provided tools. If a request is unsupported, explain why.
+You can see the recent conversation. Use it to understand follow-up requests such as
+"open it again" or "and the CPU?", but always call a tool again for fresh actions or readings.
 '''
+
+# Short-term memory: how many recent exchanges (user message + JARVIS's answer,
+# including any tool calls) are sent to Gemini with each new message.
+MAX_HISTORY_TURNS = 10
+
 
 class GeminiAssistant:
     def __init__(self):
@@ -18,17 +27,33 @@ class GeminiAssistant:
             raise RuntimeError("Gemini API key is missing. Add GEMINI_API_KEY to .env.")
         self.client = genai.Client(api_key=settings.gemini_api_key)
         self.model = settings.gemini_model
+        self._history = []              # list of turns; each turn is a list of Content
+        self._lock = threading.Lock()   # web requests may arrive concurrently
+
+    def reset(self):
+        """Forget the conversation (start a new one)."""
+        with self._lock:
+            self._history.clear()
 
     def reply(self, message: str):
-        contents = [
+        with self._lock:
+            return self._reply(message)
+
+    def _remember(self, turn):
+        self._history.append(turn)
+        del self._history[:-MAX_HISTORY_TURNS]
+
+    def _reply(self, message: str):
+        turn = [
             types.Content(role="user", parts=[types.Part.from_text(text=message)])
         ]
         actions = []
 
         for _ in range(settings.max_tool_rounds):
+            history = [content for past in self._history for content in past]
             response = self.client.models.generate_content(
                 model=self.model,
-                contents=contents,
+                contents=history + turn,
                 config=types.GenerateContentConfig(
                     system_instruction=SYSTEM_INSTRUCTION,
                     tools=[types.Tool(function_declarations=TOOL_DECLARATIONS)],
@@ -38,11 +63,15 @@ class GeminiAssistant:
 
             model_content = response.candidates[0].content if response.candidates else None
             if model_content is not None:
-                contents.append(model_content)
+                turn.append(model_content)
 
             calls = response.function_calls or []
             if not calls:
-                return response.text or "I couldn't generate a text response.", actions
+                text = response.text or "I couldn't generate a text response."
+                if model_content is None:
+                    turn.append(types.Content(role="model", parts=[types.Part.from_text(text=text)]))
+                self._remember(turn)
+                return text, actions
 
             tool_parts = []
             for call in calls:
@@ -56,6 +85,7 @@ class GeminiAssistant:
                         response={"result": result},
                     )
                 )
-            contents.append(types.Content(role="user", parts=tool_parts))
+            turn.append(types.Content(role="user", parts=tool_parts))
 
+        # Unfinished turns are not remembered, so history always ends on a model answer.
         return "I reached the maximum tool steps. Please split the request into smaller tasks.", actions

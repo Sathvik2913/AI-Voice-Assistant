@@ -25,6 +25,7 @@ import sounddevice as sd
 from faster_whisper import WhisperModel
 
 from ai.gemini_client import GeminiAssistant
+from memory.database import initialize_database, save_chat
 from voice.speaker import Speaker
 
 
@@ -209,6 +210,7 @@ def handle_command(command, assistant, speaker):
     print("JARVIS: Thinking...")
 
     response, actions = assistant.reply(command)
+    save_chat(command, response, actions)
 
     print(f"\nJARVIS: {response}")
 
@@ -229,6 +231,7 @@ def main():
         compute_type="int8"
     )
 
+    initialize_database()
     assistant = GeminiAssistant()
     speaker = Speaker()
     print(f"Voice: {speaker.voice_name}")
@@ -262,6 +265,7 @@ def main():
                 try:
                     if is_sleep_command(heard):
                         awake = False
+                        assistant.reset()      # next wake starts a fresh conversation
                         print(f"\nYou: {heard}\nJARVIS: Going to sleep. Say 'Hey JARVIS' when you need me.")
                         speaker.say("Going to sleep. Say Hey Jarvis when you need me.")
                     elif not command:
