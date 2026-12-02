@@ -97,7 +97,7 @@ h4{margin:14px 0 6px;font-size:12px;letter-spacing:1px;color:#8bbce9}.hint{color
 
   <!-- Right: tabs -->
   <section class="panel">
-    <div class="tabs" id="tabs"><button data-tab="activity" class="on">ACTIVITY</button><button data-tab="planner">PLANNER</button></div>
+    <div class="tabs" id="tabs"><button data-tab="activity" class="on">ACTIVITY</button><button data-tab="planner">PLANNER</button><button data-tab="memory">MEMORY</button></div>
     <div class="pb">
       <div class="tab on" id="tab-activity"><div id="log"><div class="empty">Tool actions, reminders and alerts appear here.</div></div></div>
       <div class="tab" id="tab-planner">
@@ -106,6 +106,14 @@ h4{margin:14px 0 6px;font-size:12px;letter-spacing:1px;color:#8bbce9}.hint{color
         <h4>✅ Tasks</h4><div id="plTasks"></div>
         <h4>📝 Notes</h4><div id="plNotes"></div>
         <p class="hint">Ask JARVIS: “remind me in 20 minutes to stretch”, “add a task to pay rent by Friday”, “note that the Wi-Fi password is on the router”.</p>
+      </div>
+      <div class="tab" id="tab-memory">
+        <p class="hint" style="margin-top:0">What JARVIS remembers about you. These are sent to Gemini with each request so answers can use them. Passwords and other secrets are never stored.</p>
+        <form id="memForm" style="display:flex;gap:6px;margin-bottom:12px">
+          <input id="memText" maxlength="500" placeholder="e.g. I prefer temperatures in Celsius" required>
+          <button type="submit">Add</button>
+        </form>
+        <div id="memList"></div>
       </div>
     </div>
   </section>
@@ -268,7 +276,29 @@ async function refreshPlanner() {
     items($("plNotes"), p.notes, n => item(n.id, n.text, n.saved), "No notes yet.");
   } catch {}
 }
-window.JARVIS_TAB_OPENED = {planner: refreshPlanner};
+// ---------- memory (v0.6) ----------
+async function refreshMemory() {
+  try {
+    const m = await api("/api/memories");
+    items($("memList"), m.memories, mem => {
+      const row = item(mem.id, mem.text, mem.category);
+      const del = el("button", "secondary", "Forget"); del.style.padding = "2px 8px"; del.style.marginLeft = "6px";
+      del.onclick = async () => {
+        if (!confirm(`Forget this?\n\n"${mem.text}"`)) return;
+        try { await api("/api/memories/" + mem.id, {method: "DELETE"}); } catch (e) { systemMsg(e.message); }
+      };
+      row.append(del); return row;
+    }, "Nothing saved yet. Say “remember that …”.");
+  } catch {}
+}
+$("memForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const text = $("memText").value.trim(); if (!text) return;
+  try { await post("/api/memories", {text}); $("memText").value = ""; } catch (err) { systemMsg(err.message); }
+});
+handlers.memory_changed = refreshMemory;
+
+window.JARVIS_TAB_OPENED = {planner: refreshPlanner, memory: refreshMemory};
 handlers.planner_changed = refreshPlanner;
 handlers.reminder = e => {
   addMsg("system", "⏰ " + e.text);

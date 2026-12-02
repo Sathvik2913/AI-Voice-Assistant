@@ -41,6 +41,12 @@ def initialize_database():
                 due_date TEXT,
                 completed_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS memories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                category TEXT NOT NULL,
+                text TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS reminders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 created_at TEXT NOT NULL,
@@ -81,6 +87,43 @@ def search_chats(query: str, limit: int = 10):
             "SELECT id, created_at, user_message, assistant_reply FROM chat_log "
             "WHERE user_message LIKE ? OR assistant_reply LIKE ? ORDER BY id DESC LIMIT ?",
             (pattern, pattern, limit)))
+
+
+def get_chats_since(since_utc: datetime, limit: int = 5):
+    """Most recent exchanges after `since_utc`, oldest first (for restoring context)."""
+    with _connect() as db:
+        rows = _rows(db.execute(
+            "SELECT created_at, user_message, assistant_reply FROM chat_log "
+            "WHERE created_at >= ? ORDER BY id DESC LIMIT ?",
+            (since_utc.astimezone(timezone.utc).isoformat(), limit)))
+    return list(reversed(rows))
+
+
+# --- Long-term memories -------------------------------------------------------------
+
+def add_memory(text, category="other"):
+    with _connect() as db:
+        return db.execute("INSERT INTO memories (created_at, category, text) VALUES (?, ?, ?)",
+                          (_now(), category, text)).lastrowid
+
+
+def list_memories(limit=100, query=None):
+    with _connect() as db:
+        if query:
+            return _rows(db.execute("SELECT * FROM memories WHERE text LIKE ? ORDER BY id DESC LIMIT ?",
+                                    (f"%{query}%", limit)))
+        return _rows(db.execute("SELECT * FROM memories ORDER BY id DESC LIMIT ?", (limit,)))
+
+
+def get_memory(memory_id):
+    with _connect() as db:
+        row = db.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def delete_memory(memory_id):
+    with _connect() as db:
+        return db.execute("DELETE FROM memories WHERE id = ?", (memory_id,)).rowcount > 0
 
 
 # --- Notes ------------------------------------------------------------------------

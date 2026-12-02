@@ -18,12 +18,15 @@ AUTOMATIC_TOOLS = {
     "set_reminder", "list_reminders", "cancel_reminder",
     # Documents (read-only, personal folders only)
     "search_files", "open_file", "read_document",
+    # Personal memory
+    "remember", "recall_memories", "search_past_conversations",
 }
 
 # Consequential actions: JARVIS must ask, and the user must say yes.
 CONFIRMATION_TOOLS = {
     "close_application",      # could lose unsaved work if the user clicks "Don't save"
     "delete_note",            # permanent
+    "forget_memory",          # permanent
 }
 
 

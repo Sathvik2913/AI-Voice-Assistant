@@ -8,7 +8,7 @@ turned into an error result, so a failing tool never crashes JARVIS.
 from google.genai import types
 
 from security.permissions import is_tool_allowed, requires_confirmation
-from tools import computer, files, productivity, system, web
+from tools import computer, files, memory_tools, productivity, system, web
 from tools.base import Tool, b, i, normalize, s, validate
 
 APP = s("The application.", enum=computer.APP_NAMES)
@@ -77,6 +77,20 @@ TOOLS = [
     Tool("list_reminders", "List upcoming reminders.", productivity.list_reminders),
     Tool("cancel_reminder", "Cancel an upcoming reminder.", productivity.cancel_reminder,
          {"reminder_id": ID("reminder")}, ("reminder_id",)),
+
+    # --- Personal memory ---
+    Tool("remember", "Save a lasting fact or preference about the user (only when they ask you to "
+         "remember something, or clearly want it kept). Never for passwords or other secrets.",
+         memory_tools.remember,
+         {"text": s("The fact, written as a full sentence about the user.", minLength=3, maxLength=500),
+          "category": s("Kind of memory.", enum=memory_tools.CATEGORIES)}, ("text",)),
+    Tool("recall_memories", "List or search what you have been asked to remember.",
+         memory_tools.recall_memories, {"query": s("Optional words to look for.", maxLength=200)}),
+    Tool("forget_memory", "Permanently forget a saved memory. Needs the user's confirmation.",
+         memory_tools.forget_memory, {"memory_id": ID("memory")}, ("memory_id",)),
+    Tool("search_past_conversations", "Search earlier conversations with the user (older than the "
+         "current conversation) for some words.", memory_tools.search_past_conversations,
+         {"query": s("Words to look for.", minLength=2, maxLength=200)}, ("query",)),
 
     # --- Documents ---
     Tool("search_files", "Search the user's Desktop, Documents, Downloads, Pictures, Music and Videos "

@@ -13,6 +13,7 @@ from config import settings
 from core.events import bus
 from core.reminders import ReminderScheduler
 from memory.database import initialize_database, save_chat, get_recent_chats
+from tools import memory_tools
 from tools.productivity import planner_snapshot
 from tools.registry import TOOL_DECLARATIONS
 from tools.system import get_live_stats
@@ -41,6 +42,7 @@ async def lifespan(app):
     if _ai_configured():
         from voice.service import VoiceService
         services.assistant = GeminiAssistant()
+        services.assistant.restore_recent()
         services.voice = VoiceService(bus, services.assistant)
         if settings.voice_autostart:
             services.voice.start()
@@ -129,6 +131,33 @@ def available_tools():
 @app.get("/api/planner")
 def planner():
     return planner_snapshot()
+
+
+class MemoryRequest(BaseModel):
+    text: str = Field(min_length=3, max_length=500)
+    category: str = Field(default="other", pattern="^(preference|personal|fact|other)$")
+
+
+@app.get("/api/memories")
+def memories():
+    return memory_tools.recall_memories()
+
+
+@app.post("/api/memories")
+def add_memory(request: MemoryRequest):
+    result = memory_tools.remember(request.text, request.category)
+    if not result["ok"]:
+        raise HTTPException(status_code=400, detail=result["message"])
+    return result
+
+
+@app.delete("/api/memories/{memory_id}")
+def delete_memory(memory_id: int):
+    # The dashboard asks "are you sure?" before calling this.
+    result = memory_tools.forget_memory(memory_id)
+    if not result["ok"]:
+        raise HTTPException(status_code=404, detail=result["message"])
+    return result
 
 
 @app.get("/api/history")

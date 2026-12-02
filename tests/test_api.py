@@ -116,6 +116,18 @@ def test_planner_endpoint(client, monkeypatch, tmp_path):
     assert p["notes"][0]["text"] == "hello" and p["tasks"] == [] and p["reminders"] == []
 
 
+def test_memory_endpoints(client):
+    assert client.post("/api/memories", json={"text": "I prefer tea"}).status_code == 403   # no header
+    added = client.post("/api/memories", json={"text": "I prefer tea", "category": "preference"},
+                        headers=HEADERS).json()
+    assert client.get("/api/memories").json()["memories"][0]["text"] == "I prefer tea"
+    secret = client.post("/api/memories", json={"text": "my password is x1"}, headers=HEADERS)
+    assert secret.status_code == 400
+    assert client.delete(f"/api/memories/{added['id']}").status_code == 403                  # no header
+    assert client.delete(f"/api/memories/{added['id']}", headers=HEADERS).status_code == 200
+    assert client.get("/api/memories").json()["memories"] == []
+
+
 def test_tools_list_comes_from_registry(client):
     names = {t["name"] for t in client.get("/api/tools").json()["tools"]}
     assert {"open_application", "get_system_status"} <= names
