@@ -2,33 +2,249 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JARVIS v0.1</title>
+<title>JARVIS</title>
 <style>
-:root{color-scheme:dark;--line:#29415d;--blue:#4ca3ff;--muted:#9db0c7}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0,#142c49 0,#07111f 48%);color:#eaf3ff;font:15px/1.5 Segoe UI,Arial,sans-serif}
-.wrap{max-width:920px;margin:0 auto;padding:32px 18px}header{display:flex;align-items:center;gap:14px;margin-bottom:22px}
-.orb{width:48px;height:48px;border:1px solid var(--blue);border-radius:50%;box-shadow:0 0 24px #267dcc88,inset 0 0 18px #267dcc55;display:grid;place-items:center;color:#8dc8ff;font-size:23px}
-h1{margin:0;letter-spacing:3px;font-size:23px}.sub{color:var(--muted);font-size:12px}.status{margin-left:auto;color:#8de0b0;font-size:12px}
-.panel{background:#0d1b2cdd;border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 18px 55px #0005}
-.toolbar{padding:14px 18px;border-bottom:1px solid var(--line);color:var(--muted);display:flex;justify-content:space-between;font-size:12px}
-#chat{height:440px;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:14px}
-.msg{max-width:85%;padding:12px 15px;border-radius:13px;white-space:pre-wrap;overflow-wrap:anywhere}.user{align-self:flex-end;background:#174779;border:1px solid #2e6ca9}.bot{align-self:flex-start;background:#14263b;border:1px solid var(--line)}
-.label{display:block;color:#8bbce9;font-size:10px;letter-spacing:1px;margin-bottom:4px}
-.composer{padding:16px;display:flex;gap:10px;border-top:1px solid var(--line)}input{flex:1;min-width:0;background:#071321;color:#fff;border:1px solid var(--line);border-radius:10px;padding:13px;outline:none}
-input:focus{border-color:var(--blue)}button{background:#1677cf;color:white;border:0;border-radius:10px;padding:0 22px;font-weight:600;cursor:pointer}button:disabled{opacity:.5;cursor:wait}
-.hint{color:var(--muted);font-size:12px;padding:0 18px 16px}.actions{color:#9bd6b0;font-size:12px;margin-top:7px}
-@media(max-width:600px){#chat{height:60vh}.msg{max-width:95%}.status{display:none}}
-</style></head>
-<body><div class="wrap">
-<header><div class="orb">✦</div><div><h1>J.A.R.V.I.S.</h1><div class="sub">PERSONAL AI SYSTEM · VERSION 0.1</div></div><div class="status" id="status">● CONNECTING</div></header>
-<section class="panel"><div class="toolbar"><span>COMMAND CONSOLE</span><span>LOCAL DEVICE · 127.0.0.1</span></div>
-<div id="chat"><div class="msg bot"><span class="label">JARVIS</span>Systems initialized. I am ready for your instructions.</div></div>
-<form class="composer" id="form"><input id="message" autocomplete="off" maxlength="2000" placeholder="Enter a command for JARVIS..." required><button id="send" type="submit">SEND</button></form>
-<div class="hint">Try: “Open Notepad” · “Open Calculator” · “Show my system status”</div></section></div>
+:root{color-scheme:dark;--bg:#07111f;--panel:#0d1b2cdd;--line:#29415d;--blue:#4ca3ff;--muted:#9db0c7;--ok:#8de0b0;--warn:#ffd27d;--bad:#ff9292}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0,#142c49 0,var(--bg) 52%);color:#eaf3ff;font:14px/1.5 "Segoe UI",Arial,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:18px 24px 6px}
+h1{margin:0;letter-spacing:3px;font-size:21px}.sub{color:var(--muted);font-size:11px;letter-spacing:1px}
+#conn{margin-left:auto;font-size:12px;color:var(--muted)}
+main{display:grid;grid-template-columns:300px minmax(0,1fr) 340px;gap:16px;padding:12px 24px 24px;height:calc(100vh - 70px)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 18px 55px #0005;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.ph{padding:11px 16px;border-bottom:1px solid var(--line);color:var(--muted);font-size:11px;letter-spacing:1.5px;display:flex;justify-content:space-between;align-items:center}
+.pb{padding:16px;overflow:auto;min-height:0;flex:1}
+/* Status orb */
+.orbwrap{display:grid;place-items:center;padding:18px 0 6px}
+.orb{--c:#56708f;width:150px;height:150px;border-radius:50%;border:2px solid var(--c);display:grid;place-items:center;
+  box-shadow:0 0 40px color-mix(in srgb,var(--c) 45%,transparent),inset 0 0 40px color-mix(in srgb,var(--c) 30%,transparent);transition:all .3s}
+.orb span{font-size:42px;color:var(--c)}
+.orb.sleeping{--c:#4f6b8c}.orb.listening{--c:#4ca3ff;animation:breathe 2.4s infinite}
+.orb.recognizing{--c:#7fd0ff;animation:breathe 1s infinite}.orb.thinking{--c:#b48cff;animation:spin 1.4s linear infinite}
+.orb.speaking{--c:#8de0b0;animation:pulse .6s infinite alternate}.orb.mic_error{--c:var(--bad)}.orb.starting{--c:var(--warn);animation:breathe 1s infinite}
+@keyframes breathe{50%{transform:scale(1.05)}}@keyframes pulse{to{transform:scale(1.08)}}
+@keyframes spin{0%{box-shadow:6px 0 30px var(--c),inset 0 0 30px #b48cff44}50%{box-shadow:-6px 0 30px var(--c),inset 0 0 30px #b48cff44}100%{box-shadow:6px 0 30px var(--c),inset 0 0 30px #b48cff44}}
+#stateLabel{text-align:center;font-size:13px;letter-spacing:3px;margin:12px 0 2px}#stateHint{text-align:center;color:var(--muted);font-size:12px;min-height:18px}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}
+button{background:#1677cf;color:#fff;border:0;border-radius:10px;padding:9px 12px;font-weight:600;cursor:pointer;font:600 13px "Segoe UI",Arial}
+button.secondary{background:#14263b;border:1px solid var(--line)}button.danger{background:#5a2330;border:1px solid #8d3b4c}
+button:disabled{opacity:.45;cursor:not-allowed}.wide{grid-column:1/-1}
+/* Gauges */
+.gauge{margin:10px 0}.gauge .top{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+.bar{height:7px;background:#1a2c44;border-radius:5px;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;width:0;background:var(--blue);transition:width .6s}
+.bar i.hi{background:var(--warn)}.bar i.crit{background:var(--bad)}
+/* Conversation */
+#feed{display:flex;flex-direction:column;gap:12px}
+.msg{max-width:85%;padding:10px 14px;border-radius:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.user{align-self:flex-end;background:#174779;border:1px solid #2e6ca9}.msg.jarvis{align-self:flex-start;background:#14263b;border:1px solid var(--line)}
+.msg.system{align-self:center;background:#3a2a12;border:1px solid #6b5120;color:var(--warn);font-size:13px}
+.label{display:block;color:#8bbce9;font-size:10px;letter-spacing:1px;margin-bottom:3px}
+.chips{margin-top:6px;display:flex;flex-wrap:wrap;gap:5px}.chip{font-size:11px;padding:1px 8px;border-radius:9px;background:#0f3324;color:var(--ok);border:1px solid #1e6045}.chip.fail{background:#3a1520;color:var(--bad);border-color:#7a2c3c}
+.thinking{align-self:flex-start;color:var(--muted);font-style:italic}
+.composer{display:flex;gap:10px;padding:12px;border-top:1px solid var(--line)}
+input,textarea,select{flex:1;min-width:0;background:#071321;color:#fff;border:1px solid var(--line);border-radius:10px;padding:11px;outline:none;font:14px "Segoe UI",Arial}
+input:focus{border-color:var(--blue)}
+/* Right column tabs */
+.tabs{display:flex;border-bottom:1px solid var(--line)}.tabs button{flex:1;background:none;border-radius:0;color:var(--muted);font-size:11px;letter-spacing:1px;padding:11px 4px;border-bottom:2px solid transparent}
+.tabs button.on{color:#fff;border-bottom-color:var(--blue)}
+.tab{display:none}.tab.on{display:block}
+.log{font-size:12px;border-left:2px solid var(--line);padding:2px 0 2px 10px;margin:0 0 10px}.log time{color:var(--muted);margin-right:6px}
+.log.ok{border-color:var(--ok)}.log.fail,.log.error{border-color:var(--bad)}.log.reminder{border-color:var(--warn)}
+.log pre{margin:4px 0 0;white-space:pre-wrap;color:var(--muted);font:11px Consolas,monospace;max-height:120px;overflow:auto}
+.empty{color:var(--muted);font-size:12px;text-align:center;padding:18px}
+@media(max-width:1100px){main{grid-template-columns:1fr;height:auto}.panel{min-height:300px}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>J.A.R.V.I.S.</h1><div class="sub">PERSONAL AI SYSTEM · DASHBOARD</div></div>
+  <div id="conn">● connecting…</div>
+</header>
+<main>
+  <!-- Left: voice status + controls + system -->
+  <section class="panel">
+    <div class="ph"><span>VOICE</span><span id="model"></span></div>
+    <div class="pb">
+      <div class="orbwrap"><div class="orb" id="orb"><span>✦</span></div></div>
+      <div id="stateLabel">OFF</div><div id="stateHint">Voice is off. Press Start voice.</div>
+      <div class="controls">
+        <button id="btnStart" class="wide">Start voice</button>
+        <button id="btnWake" class="secondary">Wake</button>
+        <button id="btnSleep" class="secondary">Sleep</button>
+        <button id="btnHush" class="secondary wide">Stop speaking</button>
+      </div>
+      <div class="ph" style="padding:8px 0;border:0">SYSTEM</div>
+      <div class="gauge"><div class="top"><span>CPU</span><span id="cpuV">–</span></div><div class="bar"><i id="cpuB"></i></div></div>
+      <div class="gauge"><div class="top"><span>Memory</span><span id="ramV">–</span></div><div class="bar"><i id="ramB"></i></div></div>
+      <div class="gauge"><div class="top"><span>Disk</span><span id="diskV">–</span></div><div class="bar"><i id="diskB"></i></div></div>
+      <div class="gauge"><div class="top"><span>Battery</span><span id="batV">–</span></div><div class="bar"><i id="batB"></i></div></div>
+    </div>
+  </section>
+
+  <!-- Middle: conversation -->
+  <section class="panel">
+    <div class="ph"><span>CONVERSATION</span><span>🎙 voice · ⌨ typed</span></div>
+    <div class="pb" id="feedBox"><div id="feed"><div class="empty" id="feedEmpty">Say “Hey JARVIS” or type a message below.</div></div></div>
+    <form class="composer" id="form">
+      <input id="message" autocomplete="off" maxlength="2000" placeholder="Type a command for JARVIS…" required>
+      <button id="send" type="submit">Send</button>
+    </form>
+  </section>
+
+  <!-- Right: tabs -->
+  <section class="panel">
+    <div class="tabs" id="tabs"><button data-tab="activity" class="on">ACTIVITY</button></div>
+    <div class="pb">
+      <div class="tab on" id="tab-activity"><div id="log"><div class="empty">Tool actions, reminders and alerts appear here.</div></div></div>
+    </div>
+  </section>
+</main>
+
 <script>
-const chat=document.getElementById('chat'),form=document.getElementById('form'),input=document.getElementById('message'),send=document.getElementById('send'),statusEl=document.getElementById('status');
-function addMessage(who,text,actions=[]){const box=document.createElement('div');box.className='msg '+(who==='YOU'?'user':'bot');const label=document.createElement('span');label.className='label';label.textContent=who;const body=document.createElement('div');body.textContent=text;box.append(label,body);if(actions.length){const details=document.createElement('div');details.className='actions';details.textContent='Executed: '+actions.map(a=>a.tool).join(', ');box.append(details)}chat.append(box);chat.scrollTop=chat.scrollHeight}
-async function checkHealth(){try{const r=await fetch('/api/health'),d=await r.json();statusEl.textContent=d.ai_configured?'● ONLINE · '+d.model:'● API KEY REQUIRED';statusEl.style.color=d.ai_configured?'#8de0b0':'#ffd27d'}catch{statusEl.textContent='● OFFLINE';statusEl.style.color='#ff9292'}}
-form.addEventListener('submit',async e=>{e.preventDefault();const message=input.value.trim();if(!message)return;addMessage('YOU',message);input.value='';send.disabled=true;send.textContent='...';try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Request failed');addMessage('JARVIS',d.reply,d.actions||[])}catch(err){addMessage('SYSTEM',err.message)}finally{send.disabled=false;send.textContent='SEND';input.focus()}});
-checkHealth();
-</script></body></html>
+const $ = id => document.getElementById(id);
+const STATES = {
+  off:["OFF","Voice is off. Press Start voice."], starting:["STARTING","Loading speech recognition…"],
+  sleeping:["SLEEPING","Say “Hey JARVIS” to wake me."], listening:["LISTENING","I'm awake — just talk. Say “go to sleep” when done."],
+  recognizing:["HEARING","Working out what you said…"], thinking:["THINKING","Asking Gemini…"],
+  speaking:["SPEAKING","Say “stop” to interrupt."], mic_error:["MIC PROBLEM","Check the microphone. Retrying…"]
+};
+let voice = {state:"off", awake:false, running:false};
+
+// ---------- helpers ----------
+async function api(path, opts={}) {
+  const r = await fetch(path, {...opts, headers:{"X-JARVIS":"1","Content-Type":"application/json",...(opts.headers||{})}});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
+}
+const post = (path, body) => api(path, {method:"POST", body: body ? JSON.stringify(body) : undefined});
+const timeStr = t => new Date(t*1000).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+// ---------- voice state ----------
+function renderVoice() {
+  const s = voice.state || "off";
+  $("orb").className = "orb " + s;
+  const [label, hint] = STATES[s] || [s.toUpperCase(), ""];
+  $("stateLabel").textContent = label; $("stateHint").textContent = hint;
+  const on = s !== "off";
+  $("btnStart").textContent = on ? "Stop voice" : "Start voice";
+  $("btnStart").className = "wide " + (on ? "danger" : "");
+  $("btnWake").disabled = !on || voice.awake || s === "starting";
+  $("btnSleep").disabled = !on || !voice.awake;
+  $("btnHush").disabled = s !== "speaking";
+}
+$("btnStart").onclick = async () => {
+  try { voice = (await post("/api/voice/" + (voice.state === "off" ? "start" : "stop"))); } catch (e) { systemMsg(e.message); }
+  renderVoice();
+};
+$("btnWake").onclick = () => post("/api/voice/wake").catch(e => systemMsg(e.message));
+$("btnSleep").onclick = () => post("/api/voice/sleep").catch(e => systemMsg(e.message));
+$("btnHush").onclick = () => post("/api/voice/stop-speaking").catch(e => systemMsg(e.message));
+
+// ---------- conversation ----------
+let thinkingEl = null;
+function addMsg(role, text, source, actions) {
+  $("feedEmpty")?.remove();
+  const box = el("div", "msg " + role);
+  const who = role === "user" ? "YOU" : role === "jarvis" ? "JARVIS" : "SYSTEM";
+  box.append(el("span", "label", who + (source === "voice" ? " · 🎙" : source === "text" ? " · ⌨" : "")), el("div", null, text));
+  if (actions && actions.length) {
+    const chips = el("div", "chips");
+    for (const a of actions) chips.append(el("span", "chip" + (a.result && a.result.ok === false ? " fail" : ""), a.tool.replaceAll("_", " ")));
+    box.append(chips);
+  }
+  const feed = $("feed");
+  if (thinkingEl && role !== "user") { thinkingEl.remove(); thinkingEl = null; }
+  feed.append(box);
+  if (thinkingEl) feed.append(thinkingEl);          // keep "thinking…" at the bottom
+  $("feedBox").scrollTop = $("feedBox").scrollHeight;
+}
+const systemMsg = text => addMsg("system", text);
+
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const message = $("message").value.trim(); if (!message) return;
+  $("message").value = ""; $("send").disabled = true;
+  thinkingEl = el("div", "thinking", "JARVIS is thinking…");
+  try { await post("/api/chat", {message}); }       // the reply arrives as a live event
+  catch (err) { if (thinkingEl) { thinkingEl.remove(); thinkingEl = null; } if (!String(err.message).includes("Gemini") && !navigator.onLine) systemMsg(err.message); }
+  finally { $("send").disabled = false; $("message").focus(); }
+});
+
+// ---------- activity log ----------
+function addLog(kind, text, detail, t) {
+  const log = $("log"); log.querySelector(".empty")?.remove();
+  const row = el("div", "log " + kind);
+  row.append(el("time", null, timeStr(t)), document.createTextNode(text));
+  if (detail) row.append(el("pre", null, detail));
+  log.prepend(row);
+  while (log.children.length > 200) log.lastChild.remove();
+}
+
+// ---------- live events ----------
+const handlers = {
+  voice_state: e => { voice = {...voice, state:e.state, awake:e.awake, running:e.state !== "off"}; renderVoice(); },
+  message: e => {
+    if (e.role === "user" && e.source === "text") thinkingEl = thinkingEl || el("div", "thinking", "JARVIS is thinking…");
+    addMsg(e.role, e.text, e.source, e.actions);
+    for (const a of e.actions || []) addLog(a.result && a.result.ok === false ? "fail" : "ok",
+      `${a.tool}(${Object.keys(a.arguments||{}).length ? JSON.stringify(a.arguments) : ""})`,
+      a.result && a.result.message ? a.result.message : JSON.stringify(a.result, null, 1), e.time);
+  },
+  error: e => { if (thinkingEl) { thinkingEl.remove(); thinkingEl = null; } systemMsg(e.message); addLog("error", e.message, null, e.time); },
+  mic: e => addLog(e.ok ? "ok" : "error", e.ok ? "Microphone reconnected" : "Microphone problem", e.message, e.time),
+  interrupted: e => addLog("ok", "Interrupted by you", e.text, e.time),
+};
+window.JARVIS_HANDLERS = handlers;                   // later panels add their own handlers
+
+let lastId = 0, source = null;
+function connect() {
+  source = new EventSource("/api/events?after=" + lastId);
+  source.onopen = () => { $("conn").textContent = "● online"; $("conn").style.color = "var(--ok)"; };
+  source.onmessage = m => {
+    const e = JSON.parse(m.data); if (e.id <= lastId) return; lastId = e.id;
+    (handlers[e.type] || (() => {}))(e);
+  };
+  source.onerror = () => {
+    $("conn").textContent = "● reconnecting…"; $("conn").style.color = "var(--warn)";
+    source.close(); setTimeout(connect, 2000);
+  };
+}
+
+// ---------- system gauges ----------
+function gauge(id, value, suffix="%") {
+  const bar = $(id + "B"), v = $(id + "V");
+  if (value == null) { v.textContent = "n/a"; bar.style.width = "0"; return; }
+  v.textContent = Math.round(value) + suffix; bar.style.width = Math.min(100, value) + "%";
+  bar.className = value > 90 ? "crit" : value > 75 ? "hi" : "";
+}
+async function refreshStats() {
+  try {
+    const s = await api("/api/system");
+    gauge("cpu", s.cpu_percent); gauge("ram", s.ram_percent); gauge("disk", s.disk_percent);
+    gauge("bat", s.battery_percent);
+    if (s.battery_percent != null) $("batV").textContent += s.battery_plugged ? " ⚡" : "";
+    const batBar = $("batB"); if (s.battery_percent != null) batBar.className = s.battery_percent < 15 ? "crit" : s.battery_percent < 30 ? "hi" : "";
+  } catch {}
+}
+
+// ---------- tabs ----------
+$("tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-tab]"); if (!b) return;
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.id === "tab-" + b.dataset.tab));
+  (window.JARVIS_TAB_OPENED || {})[b.dataset.tab]?.();
+});
+
+// ---------- start ----------
+(async () => {
+  try {
+    const s = await api("/api/state");
+    voice = s.voice; $("model").textContent = s.ai_configured ? s.model : "API KEY MISSING";
+  } catch {}
+  renderVoice(); connect(); refreshStats(); setInterval(refreshStats, 3000);
+})();
+</script>
+</body>
+</html>

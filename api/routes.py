@@ -1,68 +1,193 @@
+import asyncio
+import json
 import traceback
+from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
-from ai.gemini_client import GeminiAssistant
-from config import settings
-from memory.database import initialize_database, save_chat, get_recent_chats
 
-app = FastAPI(title="JARVIS v0.1", version="0.1.0")
-assistant = None
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from ai.gemini_client import GeminiAssistant, friendly_error
+from config import settings
+from core.events import bus
+from memory.database import initialize_database, save_chat, get_recent_chats
+from tools.registry import TOOL_DECLARATIONS
+from tools.system import get_live_stats
+
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+class Services:
+    assistant = None      # GeminiAssistant shared by text chat and voice (one memory)
+    voice = None          # VoiceService
+
+
+services = Services()
+
+
+def _ai_configured():
+    return bool(settings.gemini_api_key) and settings.gemini_api_key != "replace_with_your_api_key"
+
+
+@asynccontextmanager
+async def lifespan(app):
+    initialize_database()
+    if _ai_configured():
+        from voice.service import VoiceService
+        services.assistant = GeminiAssistant()
+        services.voice = VoiceService(bus, services.assistant)
+        if settings.voice_autostart:
+            services.voice.start()
+    yield
+    if services.voice is not None:
+        services.voice.stop()
+
+
+app = FastAPI(title="JARVIS", version="0.4.0", lifespan=lifespan)
+
+
+def _hostname(host_header):
+    """'127.0.0.1:8000' -> '127.0.0.1', '[::1]:8000' -> '[::1]'."""
+    host = host_header.strip().lower()
+    if host.startswith("["):
+        return host.split("]")[0] + "]"
+    return host.split(":")[0]
+
+
+@app.middleware("http")
+async def security_guard(request: Request, call_next):
+    # Only answer requests addressed to this computer (blocks DNS-rebinding tricks).
+    if _hostname(request.headers.get("host", "")) not in LOCAL_HOSTS:
+        return JSONResponse({"detail": "Host not allowed."}, status_code=403)
+    # Changes must come from JARVIS's own pages: a custom header cannot be sent
+    # cross-site without a CORS preflight, which this server never approves.
+    if request.method not in SAFE_METHODS and request.headers.get("x-jarvis") != "1":
+        return JSONResponse({"detail": "Missing X-JARVIS header."}, status_code=403)
+    return await call_next(request)
+
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
 
-@app.on_event("startup")
-def startup():
-    global assistant
-    initialize_database()
-    if settings.gemini_api_key and settings.gemini_api_key != "replace_with_your_api_key":
-        assistant = GeminiAssistant()
+
+def _require_ai():
+    if services.assistant is None:
+        raise HTTPException(status_code=503, detail="Gemini is not configured. Add your API key to .env and restart JARVIS.")
+
+
+def _require_voice():
+    _require_ai()
+    return services.voice
+
+
+# --- Pages -------------------------------------------------------------------
 
 @app.get("/", response_class=HTMLResponse)
 def home():
     return HTMLResponse((WEB_DIR / "index.html").read_text(encoding="utf-8"))
+
+
+# --- Status ------------------------------------------------------------------
 
 @app.get("/api/health")
 def health():
     return {
         "status": "online",
         "app": settings.app_name,
-        "ai_configured": assistant is not None,
+        "ai_configured": services.assistant is not None,
         "model": settings.gemini_model,
     }
 
+
+@app.get("/api/state")
+def state():
+    voice = services.voice.status() if services.voice else {"state": "off", "awake": False, "running": False}
+    return {"voice": voice, "ai_configured": services.assistant is not None,
+            "model": settings.gemini_model}
+
+
+@app.get("/api/system")
+def system_stats():
+    return get_live_stats()
+
+
 @app.get("/api/tools")
 def available_tools():
-    return {"tools": [
-        {"name": "open_application", "description": "Open Notepad or Calculator."},
-        {"name": "get_system_status", "description": "Read CPU, RAM, OS, and uptime."},
-    ]}
+    return {"tools": [{"name": d.name, "description": d.description} for d in TOOL_DECLARATIONS]}
+
 
 @app.get("/api/history")
 def history():
     return {"items": get_recent_chats(30)}
 
+
+# --- Chat --------------------------------------------------------------------
+
 @app.post("/api/chat")
 def chat(request: ChatRequest):
-    global assistant
-    if assistant is None:
-        raise HTTPException(status_code=503, detail="Gemini is not configured. Add your API key to .env and restart JARVIS.")
+    _require_ai()
     message = request.message.strip()
     if not message:
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
+    bus.publish("message", role="user", text=message, source="text")
     try:
-        reply, actions = assistant.reply(message)
-        save_chat(message, reply, actions)
-        return {"reply": reply, "actions": actions}
+        reply, actions = services.assistant.reply(message, spoken=False)
     except Exception as exc:
         print("\n========== JARVIS ERROR ==========")
         traceback.print_exc()
         print("==================================\n")
+        explanation = friendly_error(exc)
+        bus.publish("error", source="text", message=explanation)
+        raise HTTPException(status_code=502, detail=explanation)
+    save_chat(message, reply, actions)
+    bus.publish("message", role="jarvis", text=reply, source="text", actions=actions)
+    return {"reply": reply, "actions": actions}
 
-        raise HTTPException(
-            status_code=502,
-            detail=f"AI request failed: {type(exc).__name__}: {str(exc)}",
-        )
+
+# --- Voice controls ------------------------------------------------------------
+
+VOICE_ACTIONS = {
+    "start": lambda v: v.start(),
+    "stop": lambda v: v.stop(),
+    "wake": lambda v: v.wake(),
+    "sleep": lambda v: v.sleep(),
+    "stop-speaking": lambda v: v.stop_speaking(),
+}
+
+
+@app.post("/api/voice/{action}")
+def voice_control(action: str):
+    if action not in VOICE_ACTIONS:
+        raise HTTPException(status_code=404, detail="Unknown voice action.")
+    voice = _require_voice()
+    if action not in ("start", "stop") and not voice.running:
+        raise HTTPException(status_code=409, detail="Voice is not running. Start it first.")
+    VOICE_ACTIONS[action](voice)
+    return voice.status()
+
+
+# --- Live events (Server-Sent Events) ---------------------------------------------
+
+@app.get("/api/events")
+async def events(request: Request, after: int = 0):
+    handle = bus.subscribe()               # subscribe first, then replay: no gaps
+
+    async def stream():
+        try:
+            for event in bus.recent(after):
+                yield f"id: {event['id']}\ndata: {json.dumps(event, default=str)}\n\n"
+            while not await request.is_disconnected():
+                try:
+                    event = await asyncio.wait_for(handle[1].get(), timeout=15)
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+                    continue
+                yield f"id: {event['id']}\ndata: {json.dumps(event, default=str)}\n\n"
+        finally:
+            bus.unsubscribe(handle)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

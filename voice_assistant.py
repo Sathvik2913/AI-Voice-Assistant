@@ -22,7 +22,7 @@ import collections
 import difflib
 import queue
 import re
-import time
+import threading
 
 import numpy as np
 import sounddevice as sd
@@ -139,10 +139,11 @@ class Microphone:
             # Audio arrives every 80 ms while the mic works; none at all means it's gone.
             raise MicrophoneError("no audio is coming from the microphone")
 
-    def next_phrase(self, timeout=None):
+    def next_phrase(self, timeout=None, interrupt=None):
         """Block until a phrase is spoken and followed by a pause.
         Returns float32 audio in [-1, 1] for Whisper, or None if `timeout`
-        seconds pass without speech starting."""
+        seconds pass without speech starting, or `interrupt()` becomes true
+        while nobody is speaking."""
         detector = PhraseDetector(self)
         waited = 0.0
         while True:
@@ -153,6 +154,8 @@ class Microphone:
             if phrase is not None:
                 return phrase
             if not detector.frames:
+                if interrupt is not None and interrupt():
+                    return None
                 waited += CHUNK_SECONDS
                 if timeout is not None and waited >= timeout:
                     return None
@@ -294,18 +297,80 @@ def refresh_audio_devices():
 
 
 class VoiceAssistant:
-    def __init__(self):
+    """The voice loop. Runs on its own (python voice_assistant.py) or inside the
+    web server (voice/service.py), which passes a shared assistant, an event
+    callback and a stop event, and sends controls through `self.controls`:
+    "wake", "sleep", "stop_speaking" or ("announce", text)."""
+
+    def __init__(self, assistant=None, emit=None, stop_event=None):
         print("Loading JARVIS components...")
         self.speech_model = WhisperModel("base", device="cpu", compute_type="int8")
         initialize_database()
-        self.assistant = GeminiAssistant(voice=True)
+        self.assistant = assistant or GeminiAssistant(voice=True)
         self.speaker = Speaker()
+        self.emit = emit or (lambda type, **data: None)
+        self.stop_event = stop_event or threading.Event()
+        self.controls = queue.Queue()
         self.awake = False
+        self.state = None
         print(f"Voice: {self.speaker.voice_name}")
 
+    # --- State and events -------------------------------------------------
+
+    def set_state(self, state):
+        """sleeping | listening | recognizing | thinking | speaking | mic_error"""
+        if state != self.state:
+            self.state = state
+            self.emit("voice_state", state=state, awake=self.awake)
+
+    def _idle_state(self):
+        self.set_state("listening" if self.awake else "sleeping")
+
+    def _set_awake(self, awake, reason=""):
+        if awake == self.awake:
+            return
+        self.awake = awake
+        if awake:
+            print(f"\n[AWAKE] Just talk - say 'go to sleep' when you're done.{reason}")
+        else:
+            self.assistant.reset()             # next wake starts a fresh conversation
+            print(f"\n[SLEEPING] Say 'Hey JARVIS' to wake me.{reason}")
+        self.state = None                      # force a fresh state event
+        self._idle_state()
+
     def say(self, text):
+        """Speak a short line (not interruptible)."""
         print(f"JARVIS: {text}")
+        self.emit("message", role="jarvis", text=text, source="voice")
+        self.set_state("speaking")
         self.speaker.say(text)
+
+    # --- Controls from the dashboard ----------------------------------------
+
+    def _controls_waiting(self):
+        return self.stop_event.is_set() or not self.controls.empty()
+
+    def _take_controls(self):
+        items = []
+        while True:
+            try:
+                items.append(self.controls.get_nowait())
+            except queue.Empty:
+                return items
+
+    def _apply_controls(self, mic):
+        for item in self._take_controls():
+            kind, text = item if isinstance(item, tuple) else (item, None)
+            if kind == "wake":
+                self._set_awake(True, "  (from dashboard)")
+            elif kind == "sleep":
+                self._set_awake(False, "  (from dashboard)")
+            elif kind == "announce" and text:
+                self.say(text)
+                mic.flush()                    # don't hear our own announcement
+        self._idle_state()
+
+    # --- Main loop ----------------------------------------------------------
 
     def run(self):
         print("\nJARVIS is ready!  [SLEEPING]")
@@ -313,34 +378,45 @@ class VoiceAssistant:
         print("Say 'go to sleep' when you're done. Press CTRL+C to quit.\n")
 
         mic_lost = False
-        while True:
-            try:
-                if mic_lost:
-                    refresh_audio_devices()
-                with Microphone() as mic:
+        try:
+            while not self.stop_event.is_set():
+                try:
                     if mic_lost:
-                        mic_lost = False
-                        print("\n[MIC] Microphone reconnected.")
-                        self.say("My microphone is working again.")
-                        mic.flush()
-                    self._listen(mic)
-            except (MicrophoneError, sd.PortAudioError) as error:
-                if not mic_lost:
-                    mic_lost = True
-                    print(f"\n[MIC] Microphone problem: {error}")
-                    self.say("I can't hear anything from the microphone. "
-                             "I'll keep trying to reconnect.")
-                    print(f"[MIC] Retrying every {MIC_RETRY_SECONDS} s - check that the "
-                          "microphone is connected and not muted.")
-                time.sleep(MIC_RETRY_SECONDS)
+                        refresh_audio_devices()
+                    with Microphone() as mic:
+                        if mic_lost:
+                            mic_lost = False
+                            print("\n[MIC] Microphone reconnected.")
+                            self.emit("mic", ok=True, message="Microphone reconnected.")
+                            self.say("My microphone is working again.")
+                            mic.flush()
+                        self._listen(mic)
+                except (MicrophoneError, sd.PortAudioError) as error:
+                    if not mic_lost:
+                        mic_lost = True
+                        print(f"\n[MIC] Microphone problem: {error}")
+                        self.emit("mic", ok=False, message=str(error))
+                        self.say("I can't hear anything from the microphone. "
+                                 "I'll keep trying to reconnect.")
+                        print(f"[MIC] Retrying every {MIC_RETRY_SECONDS} s - check that the "
+                              "microphone is connected and not muted.")
+                        self.set_state("mic_error")
+                    self.stop_event.wait(MIC_RETRY_SECONDS)
+        finally:
+            self.speaker.stop()
 
     def _listen(self, mic):
         pending = None          # something said while JARVIS was talking
-        while True:
+        while not self.stop_event.is_set():
             if pending is not None:
                 heard, pending = pending, None
             else:
-                audio = mic.next_phrase()
+                self._idle_state()
+                audio = mic.next_phrase(interrupt=self._controls_waiting)
+                if audio is None:
+                    self._apply_controls(mic)
+                    continue
+                self.set_state("recognizing")
                 try:
                     heard = transcribe(self.speech_model, audio)
                 except Exception as error:
@@ -356,8 +432,7 @@ class VoiceAssistant:
                     if SHOW_IGNORED:
                         print(f"  (asleep, ignored: \"{heard}\")")
                     continue
-                self.awake = True
-                print("\n[AWAKE] Just talk - say 'go to sleep' when you're done.")
+                self._set_awake(True)
             elif command is None:
                 command = heard                # awake: the whole phrase is the command
 
@@ -379,36 +454,36 @@ class VoiceAssistant:
     def _respond(self, heard, command, mic):
         """Act on one input. Returns what the user said to interrupt JARVIS's
         answer ("stop" or a new request), or None."""
+        print(f"\nYou: {heard}")
+        self.emit("message", role="user", text=heard, source="voice")
+
         if is_sleep_command(heard):
-            self.awake = False
-            self.assistant.reset()             # next wake starts a fresh conversation
-            print(f"\nYou: {heard}")
             self.say("Going to sleep. Say Hey JARVIS when you need me.")
-            return
+            self._set_awake(False)
+            return None
         if not command:
-            print()
             self.say("Yes?")
-            return
+            return None
         reply = quick_reply(command)
         if reply:
-            print(f"\nYou: {command}")
             self.say(reply)
-            return
+            return None
 
-        print(f"\nYou: {command}")
         print("JARVIS: Thinking...")
+        self.set_state("thinking")
         try:
-            response, actions = self.assistant.reply(command)
+            response, actions = self.assistant.reply(command, spoken=True)
         except Exception as error:
             print(f"  (Gemini error: {type(error).__name__}: {error})")
             self.say(friendly_error(error))
-            return
+            return None
 
         save_chat(command, response, actions)
         if actions:
             print("Actions performed:")
             for action in actions:
                 print(f"- {action['tool']}: {action['result']}")
+        self.emit("message", role="jarvis", text=response, source="voice", actions=actions)
         return self.say_interruptible(response, mic)
 
     def say_interruptible(self, text, mic):
@@ -417,11 +492,15 @@ class VoiceAssistant:
         print(f"JARVIS: {text}")
         if not self.speaker.start(text):
             return None
+        self.set_state("speaking")
         mic.flush()
         detector = PhraseDetector(mic, end_silence=BARGE_IN_END_SILENCE_SECONDS,
                                   max_phrase=BARGE_IN_MAX_PHRASE_SECONDS)
         try:
             while self.speaker.is_speaking():
+                if self._stop_requested_from_dashboard():
+                    print("  (stopped from dashboard)")
+                    return "stop"
                 chunk = mic.read_chunk(wait=0.1)
                 if chunk is None:
                     continue
@@ -438,12 +517,27 @@ class VoiceAssistant:
                     continue
                 self.speaker.stop()
                 print(f"  (interrupted: \"{heard}\")")
+                self.emit("interrupted", text=heard)
                 if result != "stop":
                     result = self._rest_of_request(result, mic)
                 return result
             return None
         finally:
             self.speaker.stop()      # also stops speech on errors or CTRL+C
+
+    def _stop_requested_from_dashboard(self):
+        """True for "stop_speaking" or "sleep" controls (or shutdown); other
+        controls stay queued for later."""
+        if self.stop_event.is_set():
+            return True
+        if self.controls.empty():
+            return False
+        items = self._take_controls()
+        stop = any(i in ("stop_speaking", "sleep") for i in items)
+        for item in items:
+            if item != "stop_speaking":
+                self.controls.put(item)
+        return stop
 
     def _rest_of_request(self, start, mic):
         """After 'Jarvis...' cut in, JARVIS is now quiet: keep listening until the

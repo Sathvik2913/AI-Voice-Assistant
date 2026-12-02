@@ -12,6 +12,8 @@ class Settings:
     gemini_api_key = os.getenv("GEMINI_API_KEY", "")
     gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
     max_tool_rounds = int(os.getenv("MAX_TOOL_ROUNDS", "4"))
+    # Start listening for "Hey JARVIS" as soon as the dashboard server starts.
+    voice_autostart = os.getenv("VOICE_AUTOSTART", "false").strip().lower() in ("1", "true", "yes")
 
     @property
     def database_path(self):

@@ -78,14 +78,16 @@ class GeminiAssistant:
             http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_SECONDS * 1000),
         )
         self.model = settings.gemini_model
+        self.voice = voice
         self.system_instruction = SYSTEM_INSTRUCTION + (VOICE_INSTRUCTION if voice else "")
         self._history = []              # list of turns; each turn is a list of Content
         self._lock = threading.Lock()   # web requests may arrive concurrently
 
-    def _generate(self, contents):
+    def _generate(self, contents, spoken):
         """One Gemini request, retried once if the failure looks temporary."""
+        instruction = SYSTEM_INSTRUCTION + (VOICE_INSTRUCTION if spoken else "")
         config = types.GenerateContentConfig(
-            system_instruction=self.system_instruction,
+            system_instruction=instruction,
             tools=[types.Tool(function_declarations=TOOL_DECLARATIONS)],
             temperature=0.2,
         )
@@ -104,15 +106,17 @@ class GeminiAssistant:
         with self._lock:
             self._history.clear()
 
-    def reply(self, message: str):
+    def reply(self, message: str, spoken=None):
+        """Answer `message`. `spoken=True` asks for a short answer to be read
+        aloud; None uses the default this assistant was created with."""
         with self._lock:
-            return self._reply(message)
+            return self._reply(message, self.voice if spoken is None else spoken)
 
     def _remember(self, turn):
         self._history.append(turn)
         del self._history[:-MAX_HISTORY_TURNS]
 
-    def _reply(self, message: str):
+    def _reply(self, message: str, spoken: bool):
         turn = [
             types.Content(role="user", parts=[types.Part.from_text(text=message)])
         ]
@@ -120,7 +124,7 @@ class GeminiAssistant:
 
         for _ in range(settings.max_tool_rounds):
             history = [content for past in self._history for content in past]
-            response = self._generate(history + turn)
+            response = self._generate(history + turn, spoken)
 
             model_content = response.candidates[0].content if response.candidates else None
             if model_content is not None:
