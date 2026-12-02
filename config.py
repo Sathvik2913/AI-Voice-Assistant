@@ -14,12 +14,15 @@ class Settings:
     max_tool_rounds = int(os.getenv("MAX_TOOL_ROUNDS", "4"))
     # Start listening for "Hey JARVIS" as soon as the dashboard server starts.
     voice_autostart = os.getenv("VOICE_AUTOSTART", "false").strip().lower() in ("1", "true", "yes")
-    # Voice engine: auto | elevenlabs | piper | windows (see voice/tts.py).
+    # Voice engine: auto | elevenlabs | kokoro | piper | windows (see voice/tts.py).
     tts_engine = os.getenv("TTS_ENGINE", "auto")
     elevenlabs_api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
     elevenlabs_voice_id = os.getenv("ELEVENLABS_VOICE_ID", "").strip()
     elevenlabs_model = os.getenv("ELEVENLABS_MODEL", "eleven_flash_v2_5").strip()
-    # Offline voice (Piper model name in data/voices), also the backup for ElevenLabs.
+    # Offline natural voice (Kokoro), also the backup for ElevenLabs.
+    kokoro_voice = os.getenv("KOKORO_VOICE", "bm_fable").strip()
+    kokoro_model = os.getenv("KOKORO_MODEL", "kokoro-v1.0.int8.onnx").strip()
+    # Simpler offline voice (Piper model name in data/voices), used if Kokoro is missing.
     piper_voice = os.getenv("PIPER_VOICE", "en_GB-alan-medium").strip()
     # Windows voice (any part of its name: George, Hazel, Ravi...) and speed (-10..10).
     voice_name = os.getenv("JARVIS_VOICE", "Hazel")

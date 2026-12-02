@@ -101,6 +101,7 @@ def test_error_messages(status, detail, expected):
 def test_engine_choice(monkeypatch):
     monkeypatch.setattr(tts, "WindowsSpeaker", FakeSpeaker)
     monkeypatch.setattr(tts, "piper_model_path", lambda: None)
+    monkeypatch.setattr(tts, "kokoro_paths", lambda: None)
     monkeypatch.setattr(tts.settings, "elevenlabs_api_key", "", raising=False)
     monkeypatch.setattr(tts.settings, "elevenlabs_voice_id", "", raising=False)
     assert isinstance(tts.create_speaker("auto"), FakeSpeaker)          # nothing set up
@@ -110,3 +111,50 @@ def test_engine_choice(monkeypatch):
     speaker = tts.create_speaker("auto")
     assert isinstance(speaker, tts.ElevenLabsSpeaker) and isinstance(speaker.fallback, FakeSpeaker)
     assert isinstance(tts.create_speaker("windows"), FakeSpeaker)
+
+
+def test_kokoro_preferred_offline(monkeypatch):
+    made = []
+    monkeypatch.setattr(tts, "kokoro_paths", lambda: ("model", "voices"))
+    monkeypatch.setattr(tts, "KokoroSpeaker", lambda *a, **k: made.append(k["voice"]) or FakeSpeaker())
+    monkeypatch.setattr(tts.settings, "kokoro_voice", "bm_fable", raising=False)
+    monkeypatch.setattr(tts.settings, "elevenlabs_api_key", "", raising=False)
+    tts.create_speaker("auto")
+    assert made == ["bm_fable"]
+    monkeypatch.setattr(tts, "KokoroSpeaker", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("bad model")))
+    monkeypatch.setattr(tts, "piper_model_path", lambda: None)
+    monkeypatch.setattr(tts, "WindowsSpeaker", FakeSpeaker)
+    assert isinstance(tts.create_speaker("auto"), FakeSpeaker)      # broken Kokoro: falls back
+
+
+def test_split_sentences_joins_short_pieces():
+    text = "Yes. It is 7 PM. Your next reminder is at eight, to call the bank about the card. Anything else?"
+    parts = tts.split_sentences(text)
+    assert " ".join(parts) == text
+    assert parts == ["Yes. It is 7 PM.", "Your next reminder is at eight, to call the bank about the card.",
+                     "Anything else?"]
+    assert tts.split_sentences("Hi.") == ["Hi."]
+
+
+def test_playback_streams_chunks_then_stops():
+    job = tts._Playback()
+    job.push(np.ones(3, dtype=np.float32))
+    out = np.full((5, 1), 9, dtype=np.float32)
+    job.callback(out, 5, None, None)                 # still generating: pads with silence
+    assert list(out[:, 0]) == [1, 1, 1, 0, 0]
+    job.push(np.full(2, 0.5, dtype=np.float32))
+    job.generating = False
+    out = np.zeros((4, 1), dtype=np.float32)
+    with pytest.raises(tts.sd.CallbackStop):         # last chunk played: stream ends
+        job.callback(out, 4, None, None)
+    assert list(out[:, 0]) == [0.5, 0.5, 0, 0]
+
+
+def test_cancelled_playback_goes_silent():
+    job = tts._Playback()
+    job.push(np.ones(10, dtype=np.float32))
+    job.cancelled = True
+    out = np.ones((4, 1), dtype=np.float32)
+    with pytest.raises(tts.sd.CallbackStop):
+        job.callback(out, 4, None, None)
+    assert not out.any()

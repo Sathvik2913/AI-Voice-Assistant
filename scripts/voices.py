@@ -2,7 +2,8 @@
 
     python scripts/voices.py --test              hear JARVIS's current voice (from .env)
     python scripts/voices.py --elevenlabs        list voices in your ElevenLabs account (with IDs)
-    python scripts/voices.py --download-piper    download the offline voice (PIPER_VOICE)
+    python scripts/voices.py --download-kokoro   download the offline natural voice (Kokoro, ~120 MB)
+    python scripts/voices.py --download-piper    download the simpler offline voice (PIPER_VOICE)
     python scripts/voices.py                     list Windows voices
     python scripts/voices.py --play              hear every Windows voice
     python scripts/voices.py George              hear one Windows voice
@@ -20,6 +21,7 @@ from config import settings                                       # noqa: E402
 from voice.speaker import WindowsSpeaker, short_name, voice_tokens  # noqa: E402
 
 SAMPLE = "Good evening. All systems are online, and I'm ready when you are."
+KOKORO_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/{file}"
 PIPER_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/{lang}/{locale}/{name}/{quality}/{file}"
 
 
@@ -53,6 +55,21 @@ def list_elevenlabs():
     print("\nA voice from the Voice Library must first be added to 'My Voices' on the website.")
 
 
+def download(url, path):
+    if path.exists() and path.stat().st_size > 0:
+        print(f"Already downloaded: {path}")
+        return
+    print(f"Downloading {url}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    urllib.request.urlretrieve(url, path)
+
+
+def download_kokoro():
+    for file in (settings.kokoro_model, "voices-v1.0.bin"):
+        download(KOKORO_URL.format(file=file), settings.voices_dir / file)
+    print("Done.")
+
+
 def download_piper(name):
     lang_locale, voice, quality = name.split("-", 2)
     target = settings.voices_dir
@@ -83,6 +100,7 @@ def main():
     parser.add_argument("--rate", type=int, default=None, help="speed, -10 (slow) to 10 (fast)")
     parser.add_argument("--test", action="store_true", help="hear JARVIS's current voice")
     parser.add_argument("--elevenlabs", action="store_true", help="list your ElevenLabs voices")
+    parser.add_argument("--download-kokoro", action="store_true", help="download the Kokoro voice")
     parser.add_argument("--download-piper", nargs="?", const=settings.piper_voice, metavar="NAME",
                         help="download a Piper voice (default: PIPER_VOICE)")
     args = parser.parse_args()
@@ -91,6 +109,8 @@ def main():
         test_current()
     elif args.elevenlabs:
         list_elevenlabs()
+    elif args.download_kokoro:
+        download_kokoro()
     elif args.download_piper:
         download_piper(args.download_piper)
     else:

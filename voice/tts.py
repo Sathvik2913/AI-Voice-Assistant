@@ -3,16 +3,19 @@
 Engines (TTS_ENGINE in .env):
     elevenlabs  natural voice from ElevenLabs (online; needs ELEVENLABS_API_KEY and
                 ELEVENLABS_VOICE_ID). The reply text is sent to ElevenLabs.
-    piper       natural offline voice (free, private). Model files in data/voices.
+    kokoro      natural offline voice (free, private, unlimited). Model in data/voices.
+    piper       simpler offline voice, faster on slow computers.
     windows     built-in Windows voices (robotic, but always available).
     auto        (default) the first of these that is set up.
 
 If ElevenLabs fails (no internet, credits used up, bad key) JARVIS keeps talking
-with the offline voice, so it never goes silent.
+with the offline voice (Kokoro, else Piper, else Windows), so it never goes silent.
 
 Every engine has the same interface as WindowsSpeaker: say(text) (blocking),
 start(text) (background), is_speaking(), stop(), voice_name.
 """
+import collections
+import re
 import threading
 
 import httpx
@@ -80,6 +83,149 @@ class PlaybackSpeaker:
                 except Exception:
                     pass
                 self._stream = None
+
+
+def split_sentences(text, min_chars=12):
+    """Split into sentences so the first can play while the rest are generated.
+    Very short pieces ("Yes.") are joined to the next so speech doesn't sound choppy."""
+    parts, current = [], ""
+    for piece in re.split(r"(?<=[.!?;:])\s+", text.strip()):
+        current = f"{current} {piece}".strip()
+        if len(current) >= min_chars:
+            parts.append(current)
+            current = ""
+    if current:
+        parts.append(current)
+    return parts
+
+
+class _Playback:
+    """Audio queued sentence by sentence and fed to the speakers as it arrives."""
+
+    def __init__(self):
+        self.chunks = collections.deque()
+        self.offset = 0
+        self.generating = True
+        self.cancelled = False
+        self.finished = threading.Event()
+
+    def push(self, audio):
+        self.chunks.append(np.asarray(audio, dtype=np.float32).reshape(-1))
+
+    def callback(self, outdata, frames, time_info, status):
+        out = outdata[:, 0]
+        filled = 0
+        while filled < frames and self.chunks and not self.cancelled:
+            chunk = self.chunks[0]
+            take = min(frames - filled, len(chunk) - self.offset)
+            out[filled:filled + take] = chunk[self.offset:self.offset + take]
+            filled += take
+            self.offset += take
+            if self.offset >= len(chunk):
+                self.chunks.popleft()
+                self.offset = 0
+        out[filled:] = 0                             # waiting for the next sentence: silence
+        if self.cancelled or (not self.generating and not self.chunks):
+            raise sd.CallbackStop
+
+
+class StreamingSpeaker:
+    """Speaks long answers sentence by sentence: starts after the first sentence
+    is ready instead of after the whole answer."""
+
+    voice_name = "?"
+    sample_rate = 24000
+
+    def __init__(self):
+        self._job = None
+        self._stream = None
+        self._lock = threading.Lock()
+
+    def synthesize(self, text):
+        """Return float32 audio at self.sample_rate."""
+        raise NotImplementedError
+
+    def _play(self, text, wait):
+        text = clean_for_speech(text)
+        if not text:
+            return False
+        self.stop()
+        parts = split_sentences(text)
+        try:
+            first = self.synthesize(parts[0])
+        except Exception as error:
+            print(f"  (text-to-speech failed: {error})")
+            return False
+        job = _Playback()
+        job.push(first)
+
+        def generate_rest():
+            try:
+                for part in parts[1:]:
+                    if job.cancelled:
+                        return
+                    job.push(self.synthesize(part))
+            except Exception as error:
+                print(f"  (text-to-speech failed: {error})")
+            finally:
+                job.generating = False
+
+        stream = sd.OutputStream(samplerate=self.sample_rate, channels=1, dtype="float32",
+                                 callback=job.callback, finished_callback=job.finished.set)
+        with self._lock:
+            self._job, self._stream = job, stream
+        threading.Thread(target=generate_rest, name="jarvis-tts", daemon=True).start()
+        stream.start()
+        if wait:
+            job.finished.wait()
+        return True
+
+    def say(self, text):
+        self._play(text, wait=True)
+
+    def start(self, text):
+        return self._play(text, wait=False)
+
+    def is_speaking(self):
+        job = self._job
+        return job is not None and not job.finished.is_set()
+
+    def stop(self):
+        with self._lock:
+            job, stream = self._job, self._stream
+            self._job = self._stream = None
+        if job is not None:
+            job.cancelled = True
+        if stream is not None:
+            try:
+                stream.abort()
+                stream.close()
+            except Exception:
+                pass
+            if job is not None:
+                job.finished.set()
+
+
+class KokoroSpeaker(StreamingSpeaker):
+    """Offline neural voice (https://github.com/thewh1teagle/kokoro-onnx).
+    Voice names: b = British, a = American; m = male, f = female (bm_fable, am_adam...)."""
+
+    def __init__(self, model_path, voices_path, voice, rate=0):
+        super().__init__()
+        from kokoro_onnx import Kokoro
+        self.kokoro = Kokoro(str(model_path), str(voices_path))
+        if voice not in self.kokoro.get_voices():
+            raise ValueError(f"unknown Kokoro voice {voice!r}")
+        self.voice = voice
+        self.lang = "en-gb" if voice.startswith("b") else "en-us"
+        self.speed = max(0.5, min(2.0, 1 + rate * 0.05))
+        self.voice_name = f"Kokoro {voice}"
+        self.synthesize("Ready.")                       # warm up: the first sentence is slow
+
+    def synthesize(self, text):
+        audio, rate = self.kokoro.create(text, voice=self.voice, speed=self.speed, lang=self.lang)
+        self.sample_rate = rate
+        return audio
 
 
 class PiperSpeaker(PlaybackSpeaker):
@@ -186,8 +332,20 @@ def piper_model_path():
     return path if path.exists() and path.with_suffix(".onnx.json").exists() else None
 
 
-def offline_speaker():
-    """Piper if its model is downloaded, otherwise the Windows voice."""
+def kokoro_paths():
+    model = settings.voices_dir / settings.kokoro_model
+    voices = settings.voices_dir / "voices-v1.0.bin"
+    return (model, voices) if model.exists() and voices.exists() else None
+
+
+def offline_speaker(prefer="kokoro"):
+    """Kokoro, else Piper, else the Windows voice - whichever is downloaded and loads."""
+    paths = kokoro_paths()
+    if prefer == "kokoro" and paths is not None:
+        try:
+            return KokoroSpeaker(*paths, voice=settings.kokoro_voice, rate=settings.voice_rate)
+        except Exception as error:
+            print(f"  (Kokoro voice could not load: {error}; trying Piper)")
     path = piper_model_path()
     if path is not None:
         try:
@@ -208,4 +366,4 @@ def create_speaker(engine=None):
               "using the offline voice)")
     if engine == "windows":
         return WindowsSpeaker()
-    return offline_speaker()
+    return offline_speaker(prefer="piper" if engine == "piper" else "kokoro")
