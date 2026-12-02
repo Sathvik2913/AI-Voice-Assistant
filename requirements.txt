@@ -18,3 +18,4 @@ python-docx>=1.1,<2.0          # read .docx documents (tools/files.py)
 segno>=1.6,<2.0                # QR code for pairing a phone (v0.7)
 pystray>=0.19,<1.0              # tray icon (v1.0)
 pillow>=10.0                   # tray / shortcut icon (v1.0)
+piper-tts>=1.3,<2.0            # offline natural voice

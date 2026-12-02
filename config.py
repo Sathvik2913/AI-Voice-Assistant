@@ -14,6 +14,16 @@ class Settings:
     max_tool_rounds = int(os.getenv("MAX_TOOL_ROUNDS", "4"))
     # Start listening for "Hey JARVIS" as soon as the dashboard server starts.
     voice_autostart = os.getenv("VOICE_AUTOSTART", "false").strip().lower() in ("1", "true", "yes")
+    # Voice engine: auto | elevenlabs | piper | windows (see voice/tts.py).
+    tts_engine = os.getenv("TTS_ENGINE", "auto")
+    elevenlabs_api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    elevenlabs_voice_id = os.getenv("ELEVENLABS_VOICE_ID", "").strip()
+    elevenlabs_model = os.getenv("ELEVENLABS_MODEL", "eleven_flash_v2_5").strip()
+    # Offline voice (Piper model name in data/voices), also the backup for ElevenLabs.
+    piper_voice = os.getenv("PIPER_VOICE", "en_GB-alan-medium").strip()
+    # Windows voice (any part of its name: George, Hazel, Ravi...) and speed (-10..10).
+    voice_name = os.getenv("JARVIS_VOICE", "Hazel")
+    voice_rate = int(os.getenv("VOICE_RATE", "1") or 0)
     # Go back to sleep after this many minutes with no speech while awake (0 = never).
     auto_sleep_minutes = float(os.getenv("AUTO_SLEEP_MINUTES", "5") or 0)
     # Wikipedia's API policy requires contact details (an email or URL) in the
@@ -25,6 +35,10 @@ class Settings:
     # Android Debug Bridge for phone control. Empty = look on PATH and in the Android SDK.
     adb_path = os.getenv("ADB_PATH", "").strip()
     adb_serial = os.getenv("ADB_SERIAL", "").strip()   # pick a phone if several are connected
+
+    @property
+    def voices_dir(self):
+        return self.database_path.parent / "voices"
 
     @property
     def database_path(self):

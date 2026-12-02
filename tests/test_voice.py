@@ -75,3 +75,16 @@ def test_continuous_speech_is_cut_into_slices_while_jarvis_talks():
                           max_phrase=va.BARGE_IN_MAX_PHRASE_SECONDS)
     phrases = run(d, chunks(20, 0.5) + chunks(3000, 6))
     assert len(phrases) == 2          # 6 s of non-stop audio -> two 2.5 s slices so far
+
+
+def test_voice_names_match_classic_and_newer_voices():
+    from types import SimpleNamespace
+    from voice.speaker import find_voice, short_name
+    token = lambda d: SimpleNamespace(GetDescription=lambda: d)
+    tokens = [token("Microsoft Hazel Desktop - English (Great Britain)"),
+              token("Microsoft George - English (United Kingdom)"),
+              token("Microsoft Mark - English (United States)")]
+    assert short_name(tokens[0].GetDescription()) == "Hazel"
+    assert find_voice(tokens, "george") is tokens[1]
+    assert find_voice(tokens, "United States") is tokens[2]
+    assert find_voice(tokens, "Nobody") is None and find_voice(tokens, "") is None

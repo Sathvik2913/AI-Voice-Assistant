@@ -33,7 +33,7 @@ from faster_whisper import WhisperModel
 from ai.gemini_client import GeminiAssistant, friendly_error
 from config import settings
 from memory.database import initialize_database, save_chat
-from voice.speaker import Speaker
+from voice.tts import create_speaker
 
 
 SAMPLE_RATE = 16000
@@ -310,7 +310,7 @@ class VoiceAssistant:
         self.speech_model = WhisperModel("base", device="cpu", compute_type="int8")
         initialize_database()
         self.assistant = assistant or GeminiAssistant(voice=True)
-        self.speaker = Speaker()
+        self.speaker = create_speaker()
         self.emit = emit or (lambda type, **data: None)
         self.stop_event = stop_event or threading.Event()
         self.controls = queue.Queue()
