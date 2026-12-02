@@ -1,4 +1,4 @@
-"""JARVIS voice assistant (v0.2).
+"""JARVIS voice assistant (v0.3).
 
 Pipeline:
     microphone -> speech detection (loudness) -> Faster-Whisper (local)
@@ -8,6 +8,9 @@ Two modes:
     SLEEPING  only reacts to phrases containing "Jarvis" ("Hey JARVIS ...").
     AWAKE     every phrase is a command - no wake word needed - until you say
               "go to sleep" (or "sleep", "goodbye", "good night").
+
+While JARVIS speaks an answer it keeps listening: "stop" silences it, and
+"Jarvis, <new request>" stops it and handles the new request.
 
 Why Whisper for the wake word: the openWakeWord "hey_jarvis" model caught only
 about 1 in 10 real attempts on this laptop's Intel Smart Sound mic, while
@@ -43,6 +46,14 @@ MIN_PHRASE_SECONDS = 0.3               # ignore clicks and bumps shorter than th
 MAX_PHRASE_SECONDS = 10                # cut off very long phrases
 MIC_SILENT_FAILURE_SECONDS = 3         # no audio at all for this long = microphone lost
 MIC_RETRY_SECONDS = 3                  # how often to try reconnecting a lost microphone
+
+# Interrupting JARVIS while it speaks. The mic also hears JARVIS's own voice, so
+# audio is checked in short slices, and only "stop"-type words or "Jarvis" that
+# JARVIS itself is not currently saying count as an interruption.
+BARGE_IN_END_SILENCE_SECONDS = 0.5
+BARGE_IN_MAX_PHRASE_SECONDS = 2.5
+BARGE_IN_CONTINUE_SECONDS = 1.0        # after "Jarvis" cuts in, wait this long for the rest
+STOP_WORDS = {"stop", "quiet", "enough", "cancel", "silence", "shut", "pause"}
 
 # Phrases that put JARVIS back to sleep (wake word needed again).
 SLEEP_PHRASES = {
@@ -110,52 +121,84 @@ class Microphone:
             except queue.Empty:
                 return
 
-    def _speech_threshold(self):
+    def speech_threshold(self):
         return max(MIN_SPEECH_RMS, self.noise_floor * NOISE_MULTIPLIER)
+
+    def track_noise(self, rms):
+        """Slowly follow the background level while nobody is speaking."""
+        self.noise_floor = 0.95 * self.noise_floor + 0.05 * rms
+
+    def read_chunk(self, wait=MIC_SILENT_FAILURE_SECONDS):
+        """Next 80 ms of audio. Returns None if `wait` passes with no audio
+        (only allowed for short waits); raises MicrophoneError if the mic is gone."""
+        try:
+            return self.chunks.get(timeout=wait)
+        except queue.Empty:
+            if wait < MIC_SILENT_FAILURE_SECONDS:
+                return None
+            # Audio arrives every 80 ms while the mic works; none at all means it's gone.
+            raise MicrophoneError("no audio is coming from the microphone")
 
     def next_phrase(self, timeout=None):
         """Block until a phrase is spoken and followed by a pause.
-
         Returns float32 audio in [-1, 1] for Whisper, or None if `timeout`
-        seconds pass without any speech starting.
-        """
-        pre_roll = collections.deque(maxlen=int(PRE_ROLL_SECONDS / CHUNK_SECONDS))
-        frames = []
-        silence = 0.0
+        seconds pass without speech starting."""
+        detector = PhraseDetector(self)
         waited = 0.0
-
         while True:
-            try:
-                chunk = self.chunks.get(timeout=MIC_SILENT_FAILURE_SECONDS)
-            except queue.Empty:
-                # Audio arrives every 80 ms while the mic works; none at all means it's gone.
-                raise MicrophoneError("no audio is coming from the microphone")
+            chunk = self.read_chunk()
+            if chunk is None:
+                return None
+            phrase = detector.feed(chunk)
+            if phrase is not None:
+                return phrase
+            if not detector.frames:
+                waited += CHUNK_SECONDS
+                if timeout is not None and waited >= timeout:
+                    return None
 
-            rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
-            loud = rms >= self._speech_threshold()
 
-            if not frames:
-                if loud:
-                    frames = list(pre_roll) + [chunk]
-                    silence = 0.0
-                else:
-                    # Slowly track background noise while nobody is speaking.
-                    self.noise_floor = 0.95 * self.noise_floor + 0.05 * rms
-                    pre_roll.append(chunk)
-                    waited += CHUNK_SECONDS
-                    if timeout is not None and waited >= timeout:
-                        return None
-                continue
+class PhraseDetector:
+    """Turns 80 ms chunks into phrases: speech that ends with a pause (or hits
+    the maximum length)."""
 
-            frames.append(chunk)
-            silence = 0.0 if loud else silence + CHUNK_SECONDS
-            duration = len(frames) * CHUNK_SECONDS
+    def __init__(self, mic, end_silence=END_SILENCE_SECONDS, max_phrase=MAX_PHRASE_SECONDS):
+        self.mic = mic
+        self.end_silence = end_silence
+        self.max_phrase = max_phrase
+        self.pre_roll = collections.deque(maxlen=int(PRE_ROLL_SECONDS / CHUNK_SECONDS))
+        self.frames = []
+        self.pre_roll_count = 0
+        self.silence = 0.0
 
-            if silence >= END_SILENCE_SECONDS or duration >= MAX_PHRASE_SECONDS:
-                if duration - silence < MIN_PHRASE_SECONDS:
-                    frames, silence = [], 0.0          # too short: a click, not speech
-                    continue
-                return np.concatenate(frames).astype(np.float32) / 32768.0
+    def feed(self, chunk):
+        """Add one chunk. Returns float32 audio when a phrase is complete, else None."""
+        rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+        loud = rms >= self.mic.speech_threshold()
+
+        if not self.frames:
+            if loud:
+                self.frames = list(self.pre_roll) + [chunk]
+                self.pre_roll_count = len(self.pre_roll)
+                self.silence = 0.0
+            else:
+                self.mic.track_noise(rms)
+                self.pre_roll.append(chunk)
+            return None
+
+        self.frames.append(chunk)
+        self.silence = 0.0 if loud else self.silence + CHUNK_SECONDS
+        duration = len(self.frames) * CHUNK_SECONDS
+
+        if self.silence < self.end_silence and duration < self.max_phrase:
+            return None
+
+        frames, silence = self.frames, self.silence
+        self.frames, self.silence = [], 0.0
+        speech = duration - silence - self.pre_roll_count * CHUNK_SECONDS
+        if speech < MIN_PHRASE_SECONDS:
+            return None                          # too short: a click, not speech
+        return np.concatenate(frames).astype(np.float32) / 32768.0
 
 
 def transcribe(speech_model, audio):
@@ -204,6 +247,31 @@ def is_sleep_command(text):
         if phrase.startswith(prefix):
             phrase = phrase[len(prefix):]
     return phrase in SLEEP_PHRASES
+
+
+def _words(text):
+    """Lower-case words, with any wake-word spelling normalised to 'jarvis'."""
+    return ["jarvis" if is_wake_word(w) else w for w in re.findall(r"[a-z']+", text.lower())]
+
+
+def interruption(heard, spoken):
+    """Decide whether `heard` (captured while JARVIS was saying `spoken`) is the
+    user interrupting. Returns "stop", the user's new request starting at the
+    wake word (e.g. "Jarvis, what's my CPU?"), or None for JARVIS's own echo."""
+    spoken_words = set(_words(spoken))
+    new_words = [w for w in _words(heard) if w not in spoken_words]   # not echo
+    said_stop = any(w in STOP_WORDS for w in new_words)
+    if "jarvis" in new_words:
+        for match in re.finditer(r"[A-Za-z']+", heard):
+            if is_wake_word(match.group()):
+                request = heard[match.start():]
+                after = _words(request)[1:]
+                if said_stop and len(after) <= 2:      # "Jarvis, stop" / "Jarvis, be quiet"
+                    return "stop"
+                return request
+    if said_stop:
+        return "stop"
+    return None
 
 
 def quick_reply(text):
@@ -267,13 +335,17 @@ class VoiceAssistant:
                 time.sleep(MIC_RETRY_SECONDS)
 
     def _listen(self, mic):
+        pending = None          # something said while JARVIS was talking
         while True:
-            audio = mic.next_phrase()
-            try:
-                heard = transcribe(self.speech_model, audio)
-            except Exception as error:
-                print(f"  (speech recognition failed: {error})")
-                continue
+            if pending is not None:
+                heard, pending = pending, None
+            else:
+                audio = mic.next_phrase()
+                try:
+                    heard = transcribe(self.speech_model, audio)
+                except Exception as error:
+                    print(f"  (speech recognition failed: {error})")
+                    continue
             if not heard:
                 continue
 
@@ -290,7 +362,11 @@ class VoiceAssistant:
                 command = heard                # awake: the whole phrase is the command
 
             try:
-                self._respond(heard, command)
+                interrupted_by = self._respond(heard, command, mic)
+                if interrupted_by == "stop":
+                    print("  (stopped)")
+                elif interrupted_by:
+                    pending = interrupted_by     # handle the new request next
             finally:
                 # Drop anything captured while busy, including JARVIS's own voice,
                 # so it never hears itself.
@@ -300,7 +376,9 @@ class VoiceAssistant:
                 else:
                     print("\n[SLEEPING] Say 'Hey JARVIS' to wake me.")
 
-    def _respond(self, heard, command):
+    def _respond(self, heard, command, mic):
+        """Act on one input. Returns what the user said to interrupt JARVIS's
+        answer ("stop" or a new request), or None."""
         if is_sleep_command(heard):
             self.awake = False
             self.assistant.reset()             # next wake starts a fresh conversation
@@ -331,7 +409,53 @@ class VoiceAssistant:
             print("Actions performed:")
             for action in actions:
                 print(f"- {action['tool']}: {action['result']}")
-        self.say(response)
+        return self.say_interruptible(response, mic)
+
+    def say_interruptible(self, text, mic):
+        """Speak in the background while listening. Returns "stop", a new
+        request, or None if JARVIS finished speaking."""
+        print(f"JARVIS: {text}")
+        if not self.speaker.start(text):
+            return None
+        mic.flush()
+        detector = PhraseDetector(mic, end_silence=BARGE_IN_END_SILENCE_SECONDS,
+                                  max_phrase=BARGE_IN_MAX_PHRASE_SECONDS)
+        try:
+            while self.speaker.is_speaking():
+                chunk = mic.read_chunk(wait=0.1)
+                if chunk is None:
+                    continue
+                phrase = detector.feed(chunk)
+                if phrase is None:
+                    continue
+                try:
+                    heard = transcribe(self.speech_model, phrase)
+                except Exception as error:
+                    print(f"  (speech recognition failed: {error})")
+                    continue
+                result = interruption(heard, text) if heard else None
+                if not result:
+                    continue
+                self.speaker.stop()
+                print(f"  (interrupted: \"{heard}\")")
+                if result != "stop":
+                    result = self._rest_of_request(result, mic)
+                return result
+            return None
+        finally:
+            self.speaker.stop()      # also stops speech on errors or CTRL+C
+
+    def _rest_of_request(self, start, mic):
+        """After 'Jarvis...' cut in, JARVIS is now quiet: keep listening until the
+        user pauses, so 'Jarvis, open calculator' isn't cut off after 'Jarvis'."""
+        audio = mic.next_phrase(timeout=BARGE_IN_CONTINUE_SECONDS)
+        if audio is None:
+            return start
+        try:
+            rest = transcribe(self.speech_model, audio)
+        except Exception:
+            rest = ""
+        return f"{start} {rest}".strip()
 
 
 def main():

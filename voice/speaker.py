@@ -13,6 +13,10 @@ import win32com.client
 PREFERRED_VOICE = "Hazel"   # any part of the voice name; falls back to the system default
 SPEAKING_RATE = 1           # -10 (slow) .. 10 (fast)
 
+# SAPI SpeakFlags
+SVSF_ASYNC = 1              # return immediately, speak in the background
+SVSF_PURGE = 2              # cancel anything currently being spoken
+
 
 def clean_for_speech(text):
     """Strip markdown and other symbols that sound bad when read aloud."""
@@ -46,3 +50,30 @@ class Speaker:
             self.engine.Speak(text)
         except Exception as error:
             print(f"  (text-to-speech failed: {error})")
+
+    # --- Background speech, so JARVIS can listen (and be interrupted) while talking ---
+
+    def start(self, text):
+        """Start speaking in the background. Returns False if nothing is being spoken."""
+        text = clean_for_speech(text)
+        if not text:
+            return False
+        try:
+            self.engine.Speak(text, SVSF_ASYNC | SVSF_PURGE)
+            return True
+        except Exception as error:
+            print(f"  (text-to-speech failed: {error})")
+            return False
+
+    def is_speaking(self):
+        try:
+            return not self.engine.WaitUntilDone(0)
+        except Exception:
+            return False
+
+    def stop(self):
+        """Stop speaking immediately."""
+        try:
+            self.engine.Speak("", SVSF_PURGE)
+        except Exception:
+            pass
