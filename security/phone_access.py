@@ -24,7 +24,7 @@ VIRTUAL_ADAPTER_WORDS = ("vethernet", "vmware", "virtualbox", "hyper-v", "wsl", 
 
 # (method, path) a paired phone may use. Everything else is dashboard-only.
 PHONE_ROUTES = {
-    ("GET", "/phone"), ("GET", "/phone/manifest.json"),
+    ("GET", "/phone"), ("GET", "/phone/manifest.json"), ("GET", "/favicon.ico"),
     ("GET", "/api/events"), ("GET", "/api/state"), ("GET", "/api/system"),
     ("GET", "/api/planner"), ("POST", "/api/chat"),
 }

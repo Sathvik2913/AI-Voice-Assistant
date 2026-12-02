@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ai.gemini_client import GeminiAssistant, friendly_error
@@ -56,7 +56,7 @@ async def lifespan(app):
         services.voice.stop()
 
 
-app = FastAPI(title="JARVIS", version="0.7.0", lifespan=lifespan)
+app = FastAPI(title="JARVIS", version="1.0.0", lifespan=lifespan)
 
 
 def _hostname(host_header):
@@ -140,6 +140,21 @@ def home():
 @app.get("/phone", response_class=HTMLResponse)
 def phone_page():
     return HTMLResponse((WEB_DIR / "phone.html").read_text(encoding="utf-8"))
+
+
+_FAVICON = None
+
+
+@app.get("/favicon.ico")
+def favicon():
+    global _FAVICON
+    if _FAVICON is None:
+        import io
+        from desktop.icon import make_icon
+        buf = io.BytesIO()
+        make_icon("listening", 64).save(buf, format="PNG")
+        _FAVICON = buf.getvalue()
+    return Response(_FAVICON, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/phone/manifest.json")

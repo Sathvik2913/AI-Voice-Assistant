@@ -1,106 +1,95 @@
-# JARVIS v0.1 — Windows 11
+# JARVIS v1.0 — Windows 11
 
-A local-first starter assistant with Gemini function calling and a deliberately small allowlist of Windows tools.
+A personal AI assistant for Windows: talk to it ("Hey JARVIS"), type to it in a
+dashboard, or use it from your phone. Gemini does the thinking; speech
+recognition (Faster-Whisper) and everything else runs on this computer.
 
-## Capabilities
-- Chat with Gemini through a local web interface.
-- Open Notepad or Calculator.
-- Read CPU, RAM, OS, and uptime information.
-- Store conversations and action logs in SQLite.
-- Reject tools that are not registered locally.
+The full project guide is [JARVIS.docx](JARVIS.docx).
 
-Microphone, wake-word, Android, smart-home, arbitrary shell commands, and general file access are intentionally out of scope for v0.1.
+## What it can do
+- **Voice** — say "Hey JARVIS" to wake it, then just talk. It stays awake until you
+  say "go to sleep" or nobody speaks for 5 minutes. Say "stop" to interrupt it.
+- **Dashboard** — voice controls, live conversation, CPU/memory/disk/battery, a log
+  of every action, planner, memory and phone pairing.
+- **Desktop automation** — open, switch to and close apps; system, disk, battery,
+  network and process info; notes, tasks and spoken reminders; read web pages and
+  your documents. Closing apps and deleting things always asks first.
+- **Personal memory** — "remember that I prefer Celsius". Secrets (passwords, PINs,
+  card numbers) are never stored.
+- **Phone** — a chat page for your phone on home Wi-Fi (QR pairing), and Android
+  control over ADB (status, notifications, approved apps, media keys).
+- **Tray app** — runs in the background with a tray icon; desktop and Start-menu
+  shortcuts, optional start with Windows.
 
-## Requirements
-- Windows 11
-- Python 3.11 (64-bit recommended)
-- Internet connection
-- Gemini API key from https://aistudio.google.com/
-
-Free-tier availability and quotas can change. Do not send confidential work/customer data, passwords, or secrets to a free-tier cloud model.
-
-## Installation
-1. Extract this folder to `C:\JARVIS`.
-2. Open PowerShell in that folder.
-3. Create and activate a virtual environment:
-
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
-
-If activation is blocked, run this only in the current PowerShell window, then activate again:
+## Install
+Requires Windows 11, Python 3.11+ (64-bit), a microphone, internet, and a Gemini
+API key from https://aistudio.google.com/.
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-```
-
-4. Install dependencies:
-
-```powershell
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-5. Create `.env` and add your API key:
-
-```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 Copy-Item .env.example .env
-notepad .env
+notepad .env          # set GEMINI_API_KEY (and GEMINI_MODEL if needed)
 ```
 
-Replace `replace_with_your_api_key`. If the configured model is unavailable, set `GEMINI_MODEL` to a model currently available in your Google AI Studio account. Keep `.env` private and never commit it.
+Keep `.env` private and never commit it.
 
-6. Start JARVIS:
+## Run
+**As a desktop app (recommended):** create the shortcuts once, then use them:
 
 ```powershell
-python main.py
+.\.venv\Scripts\python.exe scripts\install_shortcuts.py             # Desktop + Start menu
+.\.venv\Scripts\python.exe scripts\install_shortcuts.py --startup   # also start when you sign in
+.\.venv\Scripts\python.exe scripts\install_shortcuts.py --voice     # start voice listening too
+.\.venv\Scripts\python.exe scripts\install_shortcuts.py --remove    # remove them
 ```
 
-7. Open http://127.0.0.1:8000.
+The shortcut starts JARVIS with no console window, opens the dashboard and puts
+an icon in the tray. The icon's centre shows the voice state (blue = listening,
+purple = thinking, green = speaking). Right-click it for: Open dashboard,
+Start/Stop voice, Wake, Sleep, Quit. Output goes to `data\jarvis.log`.
 
-Stop with Ctrl+C.
-
-## Test prompts
-- Hello Jarvis, introduce yourself.
-- Open Notepad.
-- Please open Calculator.
-- What is my computer's system status?
-- Show CPU and RAM usage.
-
-## API endpoints
-- `GET /` — web chat
-- `GET /api/health` — health check
-- `GET /api/tools` — registered tools
-- `GET /api/history` — recent local history
-- `POST /api/chat` — send a message
-
-PowerShell API test:
+**In a terminal:**
 
 ```powershell
-Invoke-RestMethod -Uri http://127.0.0.1:8000/api/chat `
-  -Method Post -ContentType "application/json" `
-  -Body '{"message":"Open Notepad"}'
+.\.venv\Scripts\python.exe main.py            # then open http://127.0.0.1:8000
+.\.venv\Scripts\python.exe main.py --voice    # also start voice listening
+.\.venv\Scripts\python.exe main.py --tray     # tray app with a console
 ```
 
-## Automated tests
+Stop with Ctrl+C. Opening JARVIS while it is already running just opens the dashboard.
+
+## Settings (.env)
+| Setting | Default | Meaning |
+|---|---|---|
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | | Gemini access |
+| `VOICE_AUTOSTART` | false | start voice listening with the server |
+| `AUTO_SLEEP_MINUTES` | 5 | minutes of silence before an awake JARVIS sleeps (0 = only on "sleep") |
+| `PHONE_ACCESS` | false | allow a paired phone on home Wi-Fi |
+| `ADB_PATH`, `ADB_SERIAL` | | Android phone control |
+| `WIKIPEDIA_CONTACT` | | email or URL; Wikipedia lookups need it |
+| `PORT` | 8000 | dashboard port |
+
+## Tests
 
 ```powershell
-pytest -q
+.\.venv\Scripts\python.exe -m pytest
 ```
 
-Tests do not call Gemini or launch apps.
-
-## Troubleshooting
-- `py -3.11` not found: install Python 3.11 64-bit from https://www.python.org/downloads/ and enable the Python launcher.
-- API key error: verify `.env` is in the project root and restart JARVIS.
-- Model unavailable: change `GEMINI_MODEL` to a model currently available to your account.
-- Quota/rate limit: check AI Studio usage limits; the app reports an error rather than silently changing providers.
-- Port in use: set `PORT=8001` in `.env` and browse to `http://127.0.0.1:8001`.
+Tests never call Gemini, open apps, use the microphone or touch the real database.
 
 ## Safety
-- Server binds to `127.0.0.1` only.
-- Only Notepad, Calculator, and read-only system status are exposed.
-- No generic shell/PowerShell execution is available.
-- Keep `.env` private.
+- The server listens only on this computer unless `PHONE_ACCESS=true`; phones must
+  pair with a QR code and can only chat and view status.
+- Only registered tools run, with checked arguments; there is no shell access.
+- Apps, phone apps and phone actions are allowlisted; risky actions need confirmation.
+- Web pages on your home network or this computer cannot be read (SSRF protection).
+- File tools only see your personal folders.
+- Free-tier Gemini: don't send confidential work data, passwords or secrets.
+
+## Troubleshooting
+- **JARVIS answers people talking nearby** — while awake, every phrase is a command.
+  Say "go to sleep", or lower `AUTO_SLEEP_MINUTES`.
+- **"Busy, try again"** — the free Gemini tier allows about 15 requests a minute.
+- **Phone can't connect** — allow Python through Windows Firewall for Private networks.
+- **Port in use** — set `PORT=8001` in `.env`.

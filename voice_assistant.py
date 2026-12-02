@@ -7,7 +7,8 @@ Pipeline:
 Two modes:
     SLEEPING  only reacts to phrases containing "Jarvis" ("Hey JARVIS ...").
     AWAKE     every phrase is a command - no wake word needed - until you say
-              "go to sleep" (or "sleep", "goodbye", "good night").
+              "go to sleep" (or "sleep", "goodbye", "good night"), or nobody
+              speaks for AUTO_SLEEP_MINUTES (default 5).
 
 While JARVIS speaks an answer it keeps listening: "stop" silences it, and
 "Jarvis, <new request>" stops it and handles the new request.
@@ -23,12 +24,14 @@ import difflib
 import queue
 import re
 import threading
+import time
 
 import numpy as np
 import sounddevice as sd
 from faster_whisper import WhisperModel
 
 from ai.gemini_client import GeminiAssistant, friendly_error
+from config import settings
 from memory.database import initialize_database, save_chat
 from voice.speaker import Speaker
 
@@ -302,7 +305,7 @@ class VoiceAssistant:
     callback and a stop event, and sends controls through `self.controls`:
     "wake", "sleep", "stop_speaking" or ("announce", text)."""
 
-    def __init__(self, assistant=None, emit=None, stop_event=None):
+    def __init__(self, assistant=None, emit=None, stop_event=None, auto_sleep_seconds=None):
         print("Loading JARVIS components...")
         self.speech_model = WhisperModel("base", device="cpu", compute_type="int8")
         initialize_database()
@@ -313,6 +316,10 @@ class VoiceAssistant:
         self.controls = queue.Queue()
         self.awake = False
         self.state = None
+        # Go back to sleep after this long with no speech while awake (0 = never).
+        self.auto_sleep_seconds = (settings.auto_sleep_minutes * 60 if auto_sleep_seconds is None
+                                   else auto_sleep_seconds)
+        self.last_activity = time.monotonic()
         print(f"Voice: {self.speaker.voice_name}")
 
     # --- State and events -------------------------------------------------
@@ -330,6 +337,7 @@ class VoiceAssistant:
         if awake == self.awake:
             return
         self.awake = awake
+        self.last_activity = time.monotonic()
         if awake:
             print(f"\n[AWAKE] Just talk - say 'go to sleep' when you're done.{reason}")
         else:
@@ -337,6 +345,25 @@ class VoiceAssistant:
             print(f"\n[SLEEPING] Say 'Hey JARVIS' to wake me.{reason}")
         self.state = None                      # force a fresh state event
         self._idle_state()
+
+    # --- Automatic sleep -------------------------------------------------------
+
+    def _listen_timeout(self):
+        """How long to wait for speech before checking auto-sleep (None = forever)."""
+        if not self.awake or not self.auto_sleep_seconds:
+            return None
+        return max(0.1, self.last_activity + self.auto_sleep_seconds - time.monotonic())
+
+    def _auto_sleep_due(self):
+        return (self.awake and bool(self.auto_sleep_seconds)
+                and time.monotonic() - self.last_activity >= self.auto_sleep_seconds)
+
+    def _auto_sleep(self, mic):
+        minutes = round(self.auto_sleep_seconds / 60, 1)
+        self.emit("auto_sleep", minutes=minutes)
+        self.say("I'll go to sleep now. Say Hey JARVIS when you need me.")
+        mic.flush()
+        self._set_awake(False, f"  (nobody spoke for {minutes:g} min)")
 
     def say(self, text):
         """Speak a short line (not interruptible)."""
@@ -412,10 +439,15 @@ class VoiceAssistant:
                 heard, pending = pending, None
             else:
                 self._idle_state()
-                audio = mic.next_phrase(interrupt=self._controls_waiting)
+                audio = mic.next_phrase(timeout=self._listen_timeout(),
+                                        interrupt=self._controls_waiting)
                 if audio is None:
-                    self._apply_controls(mic)
+                    if self._controls_waiting():
+                        self._apply_controls(mic)
+                    elif self._auto_sleep_due():
+                        self._auto_sleep(mic)
                     continue
+                self.last_activity = time.monotonic()
                 self.set_state("recognizing")
                 try:
                     heard = transcribe(self.speech_model, audio)
@@ -446,6 +478,7 @@ class VoiceAssistant:
                 # Drop anything captured while busy, including JARVIS's own voice,
                 # so it never hears itself.
                 mic.flush()
+                self.last_activity = time.monotonic()   # count silence from the end of the answer
                 if self.awake:
                     print("\n[AWAKE] Listening...")
                 else:
