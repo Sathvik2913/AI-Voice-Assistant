@@ -37,7 +37,12 @@ class Speaker:
         return self.engine.Voice.GetDescription()
 
     def say(self, text):
-        """Speak text and block until finished."""
+        """Speak text and block until finished. Never raises: a speech-engine
+        problem is printed, and the text is still visible in the terminal."""
         text = clean_for_speech(text)
-        if text:
+        if not text:
+            return
+        try:
             self.engine.Speak(text)
+        except Exception as error:
+            print(f"  (text-to-speech failed: {error})")

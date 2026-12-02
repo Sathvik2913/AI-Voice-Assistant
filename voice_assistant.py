@@ -19,12 +19,13 @@ import collections
 import difflib
 import queue
 import re
+import time
 
 import numpy as np
 import sounddevice as sd
 from faster_whisper import WhisperModel
 
-from ai.gemini_client import GeminiAssistant
+from ai.gemini_client import GeminiAssistant, friendly_error
 from memory.database import initialize_database, save_chat
 from voice.speaker import Speaker
 
@@ -40,6 +41,8 @@ PRE_ROLL_SECONDS = 0.3                 # keep audio from just before speech star
 END_SILENCE_SECONDS = 0.8              # this much quiet ends a phrase
 MIN_PHRASE_SECONDS = 0.3               # ignore clicks and bumps shorter than this
 MAX_PHRASE_SECONDS = 10                # cut off very long phrases
+MIC_SILENT_FAILURE_SECONDS = 3         # no audio at all for this long = microphone lost
+MIC_RETRY_SECONDS = 3                  # how often to try reconnecting a lost microphone
 
 # Phrases that put JARVIS back to sleep (wake word needed again).
 SLEEP_PHRASES = {
@@ -67,6 +70,10 @@ NO_SPEECH_LIMIT = 0.6                  # drop Whisper segments it thinks are not
 SHOW_IGNORED = True                    # print phrases heard while asleep (for tuning)
 
 
+class MicrophoneError(Exception):
+    """The microphone stopped delivering audio (unplugged, disabled, in use...)."""
+
+
 class Microphone:
     """Continuously captures audio and hands back one spoken phrase at a time."""
 
@@ -89,8 +96,11 @@ class Microphone:
         return self
 
     def __exit__(self, *exc):
-        self.stream.stop()
-        self.stream.close()
+        try:
+            self.stream.stop()
+            self.stream.close()
+        except Exception:
+            pass        # the device may already be gone
 
     def flush(self):
         """Discard audio captured while JARVIS was busy."""
@@ -116,9 +126,10 @@ class Microphone:
 
         while True:
             try:
-                chunk = self.chunks.get(timeout=1)
+                chunk = self.chunks.get(timeout=MIC_SILENT_FAILURE_SECONDS)
             except queue.Empty:
-                continue
+                # Audio arrives every 80 ms while the mic works; none at all means it's gone.
+                raise MicrophoneError("no audio is coming from the microphone")
 
             rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
             loud = rms >= self._speech_threshold()
@@ -205,90 +216,127 @@ def quick_reply(text):
     return None
 
 
-def handle_command(command, assistant, speaker):
-    print(f"\nYou: {command}")
-    print("JARVIS: Thinking...")
+def refresh_audio_devices():
+    """Make PortAudio re-scan devices, so a re-plugged microphone is found."""
+    try:
+        sd._terminate()
+        sd._initialize()
+    except Exception:
+        pass
 
-    response, actions = assistant.reply(command)
-    save_chat(command, response, actions)
 
-    print(f"\nJARVIS: {response}")
+class VoiceAssistant:
+    def __init__(self):
+        print("Loading JARVIS components...")
+        self.speech_model = WhisperModel("base", device="cpu", compute_type="int8")
+        initialize_database()
+        self.assistant = GeminiAssistant(voice=True)
+        self.speaker = Speaker()
+        self.awake = False
+        print(f"Voice: {self.speaker.voice_name}")
 
-    if actions:
-        print("\nActions performed:")
-        for action in actions:
-            print(f"- {action['tool']}: {action['result']}")
+    def say(self, text):
+        print(f"JARVIS: {text}")
+        self.speaker.say(text)
 
-    speaker.say(response)
+    def run(self):
+        print("\nJARVIS is ready!  [SLEEPING]")
+        print("Say 'Hey JARVIS' to wake it. Once awake, just talk - no wake word needed.")
+        print("Say 'go to sleep' when you're done. Press CTRL+C to quit.\n")
+
+        mic_lost = False
+        while True:
+            try:
+                if mic_lost:
+                    refresh_audio_devices()
+                with Microphone() as mic:
+                    if mic_lost:
+                        mic_lost = False
+                        print("\n[MIC] Microphone reconnected.")
+                        self.say("My microphone is working again.")
+                        mic.flush()
+                    self._listen(mic)
+            except (MicrophoneError, sd.PortAudioError) as error:
+                if not mic_lost:
+                    mic_lost = True
+                    print(f"\n[MIC] Microphone problem: {error}")
+                    self.say("I can't hear anything from the microphone. "
+                             "I'll keep trying to reconnect.")
+                    print(f"[MIC] Retrying every {MIC_RETRY_SECONDS} s - check that the "
+                          "microphone is connected and not muted.")
+                time.sleep(MIC_RETRY_SECONDS)
+
+    def _listen(self, mic):
+        while True:
+            audio = mic.next_phrase()
+            try:
+                heard = transcribe(self.speech_model, audio)
+            except Exception as error:
+                print(f"  (speech recognition failed: {error})")
+                continue
+            if not heard:
+                continue
+
+            command = command_after_wake_word(heard)
+
+            if not self.awake:
+                if command is None:
+                    if SHOW_IGNORED:
+                        print(f"  (asleep, ignored: \"{heard}\")")
+                    continue
+                self.awake = True
+                print("\n[AWAKE] Just talk - say 'go to sleep' when you're done.")
+            elif command is None:
+                command = heard                # awake: the whole phrase is the command
+
+            try:
+                self._respond(heard, command)
+            finally:
+                # Drop anything captured while busy, including JARVIS's own voice,
+                # so it never hears itself.
+                mic.flush()
+                if self.awake:
+                    print("\n[AWAKE] Listening...")
+                else:
+                    print("\n[SLEEPING] Say 'Hey JARVIS' to wake me.")
+
+    def _respond(self, heard, command):
+        if is_sleep_command(heard):
+            self.awake = False
+            self.assistant.reset()             # next wake starts a fresh conversation
+            print(f"\nYou: {heard}")
+            self.say("Going to sleep. Say Hey JARVIS when you need me.")
+            return
+        if not command:
+            print()
+            self.say("Yes?")
+            return
+        reply = quick_reply(command)
+        if reply:
+            print(f"\nYou: {command}")
+            self.say(reply)
+            return
+
+        print(f"\nYou: {command}")
+        print("JARVIS: Thinking...")
+        try:
+            response, actions = self.assistant.reply(command)
+        except Exception as error:
+            print(f"  (Gemini error: {type(error).__name__}: {error})")
+            self.say(friendly_error(error))
+            return
+
+        save_chat(command, response, actions)
+        if actions:
+            print("Actions performed:")
+            for action in actions:
+                print(f"- {action['tool']}: {action['result']}")
+        self.say(response)
 
 
 def main():
-    print("Loading JARVIS components...")
-
-    speech_model = WhisperModel(
-        "base",
-        device="cpu",
-        compute_type="int8"
-    )
-
-    initialize_database()
-    assistant = GeminiAssistant()
-    speaker = Speaker()
-    print(f"Voice: {speaker.voice_name}")
-
-    print("\nJARVIS is ready!  [SLEEPING]")
-    print("Say 'Hey JARVIS' to wake it. Once awake, just talk - no wake word needed.")
-    print("Say 'go to sleep' when you're done. Press CTRL+C to quit.\n")
-
-    awake = False
-
     try:
-        with Microphone() as mic:
-            while True:
-                heard = transcribe(speech_model, mic.next_phrase())
-                if not heard:
-                    continue
-
-                command = command_after_wake_word(heard)
-
-                if not awake:
-                    if command is None:
-                        if SHOW_IGNORED:
-                            print(f"  (asleep, ignored: \"{heard}\")")
-                        continue
-                    awake = True
-                    print("\n[AWAKE] Just talk - say 'go to sleep' when you're done.")
-                else:
-                    if command is None:
-                        command = heard            # awake: the whole phrase is the command
-
-                try:
-                    if is_sleep_command(heard):
-                        awake = False
-                        assistant.reset()      # next wake starts a fresh conversation
-                        print(f"\nYou: {heard}\nJARVIS: Going to sleep. Say 'Hey JARVIS' when you need me.")
-                        speaker.say("Going to sleep. Say Hey Jarvis when you need me.")
-                    elif not command:
-                        print("\nJARVIS: Yes? I'm listening.")
-                        speaker.say("Yes?")
-                    elif quick_reply(command):
-                        reply = quick_reply(command)
-                        print(f"\nYou: {command}\nJARVIS: {reply}")
-                        speaker.say(reply)
-                    else:
-                        handle_command(command, assistant, speaker)
-                except Exception as error:
-                    print(f"JARVIS: Something went wrong: {error}")
-                    speaker.say("Sorry, something went wrong.")
-                finally:
-                    # Drop anything captured while busy, including JARVIS's own voice,
-                    # so it never hears itself.
-                    mic.flush()
-                    if awake:
-                        print("\n[AWAKE] Listening...")
-                    else:
-                        print("\n[SLEEPING] Say 'Hey JARVIS' to wake me.")
-
+        VoiceAssistant().run()
     except KeyboardInterrupt:
         print("\nJARVIS voice assistant stopped.")
 

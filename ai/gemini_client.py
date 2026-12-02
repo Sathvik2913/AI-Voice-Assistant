@@ -1,6 +1,8 @@
 import threading
+import time
 
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from config import settings
 from tools.registry import TOOL_DECLARATIONS, execute_tool
@@ -16,19 +18,86 @@ You can see the recent conversation. Use it to understand follow-up requests suc
 "open it again" or "and the CPU?", but always call a tool again for fresh actions or readings.
 '''
 
+# Added for voice mode: replies are read aloud, so keep them short and plain.
+VOICE_INSTRUCTION = '''
+Your replies are spoken aloud by a text-to-speech voice. Answer in one or two short,
+natural sentences. Round numbers ("about 92 percent", "about 14 gigabytes").
+Do not use markdown, lists, tables, URLs, code or emoji. If a full answer would be long,
+give the key point and offer to go into more detail.
+'''
+
 # Short-term memory: how many recent exchanges (user message + JARVIS's answer,
 # including any tool calls) are sent to Gemini with each new message.
 MAX_HISTORY_TURNS = 10
 
+REQUEST_TIMEOUT_SECONDS = 30    # give up on a Gemini request after this long
+RETRY_DELAY_SECONDS = 1.5       # wait before the single retry of a temporary failure
+
+
+def _error_kind(exc):
+    """Classify network errors by type name, so this works whichever HTTP
+    library (httpx or httpx2) the Gemini SDK uses underneath."""
+    names = {cls.__name__ for cls in type(exc).__mro__}
+    if names & {"TimeoutException", "ReadTimeout", "ConnectTimeout", "TimeoutError"}:
+        return "timeout"
+    if names & {"ConnectError", "NetworkError", "TransportError", "ConnectionError"}:
+        return "network"
+    return None
+
+
+def _is_temporary(exc):
+    return isinstance(exc, genai_errors.ServerError) or _error_kind(exc) == "timeout"
+
+
+def friendly_error(exc):
+    """A short, speakable explanation of why a Gemini request failed."""
+    kind = _error_kind(exc)
+    if kind == "timeout":
+        return "Gemini is taking too long to answer. Please try again."
+    if kind == "network":
+        return "I can't reach the internet right now. Please check your connection."
+    if isinstance(exc, genai_errors.APIError):
+        code = exc.code or 0
+        if code == 429:
+            return "I've hit the Gemini usage limit. Please try again in a minute."
+        if code in (401, 403) or "API key" in str(exc) or "API_KEY" in str(exc):
+            return "My Gemini API key isn't working. Please check the key in the dot env file."
+        if code == 404:
+            return "The Gemini model in my settings isn't available. Please check the model name."
+        if code >= 500:
+            return "Gemini is having problems right now. Please try again shortly."
+    return "Sorry, something went wrong. Please try again."
+
 
 class GeminiAssistant:
-    def __init__(self):
+    def __init__(self, voice=False):
         if not settings.gemini_api_key or settings.gemini_api_key == "replace_with_your_api_key":
             raise RuntimeError("Gemini API key is missing. Add GEMINI_API_KEY to .env.")
-        self.client = genai.Client(api_key=settings.gemini_api_key)
+        self.client = genai.Client(
+            api_key=settings.gemini_api_key,
+            http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_SECONDS * 1000),
+        )
         self.model = settings.gemini_model
+        self.system_instruction = SYSTEM_INSTRUCTION + (VOICE_INSTRUCTION if voice else "")
         self._history = []              # list of turns; each turn is a list of Content
         self._lock = threading.Lock()   # web requests may arrive concurrently
+
+    def _generate(self, contents):
+        """One Gemini request, retried once if the failure looks temporary."""
+        config = types.GenerateContentConfig(
+            system_instruction=self.system_instruction,
+            tools=[types.Tool(function_declarations=TOOL_DECLARATIONS)],
+            temperature=0.2,
+        )
+        try:
+            return self.client.models.generate_content(
+                model=self.model, contents=contents, config=config)
+        except Exception as exc:
+            if not _is_temporary(exc):
+                raise
+            time.sleep(RETRY_DELAY_SECONDS)
+            return self.client.models.generate_content(
+                model=self.model, contents=contents, config=config)
 
     def reset(self):
         """Forget the conversation (start a new one)."""
@@ -51,15 +120,7 @@ class GeminiAssistant:
 
         for _ in range(settings.max_tool_rounds):
             history = [content for past in self._history for content in past]
-            response = self.client.models.generate_content(
-                model=self.model,
-                contents=history + turn,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_INSTRUCTION,
-                    tools=[types.Tool(function_declarations=TOOL_DECLARATIONS)],
-                    temperature=0.2,
-                ),
-            )
+            response = self._generate(history + turn)
 
             model_content = response.candidates[0].content if response.candidates else None
             if model_content is not None:
