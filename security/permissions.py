@@ -20,6 +20,8 @@ AUTOMATIC_TOOLS = {
     "search_files", "open_file", "read_document",
     # Personal memory
     "remember", "recall_memories", "search_past_conversations",
+    # Android phone over ADB (read-only status, allowlisted apps, media keys)
+    "get_phone_status", "get_phone_notifications", "phone_open_app", "phone_media_control",
 }
 
 # Consequential actions: JARVIS must ask, and the user must say yes.

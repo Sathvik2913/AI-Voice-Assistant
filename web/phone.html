@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07111f">
+<link rel="manifest" href="/phone/manifest.json">
+<title>JARVIS</title>
+<style>
+:root{color-scheme:dark;--line:#29415d;--blue:#4ca3ff;--muted:#9db0c7;--ok:#8de0b0;--warn:#ffd27d}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:radial-gradient(circle at 50% 0,#142c49 0,#07111f 60%);color:#eaf3ff;font:16px/1.45 system-ui,"Segoe UI",Roboto,Arial,sans-serif}
+header{display:flex;align-items:center;gap:10px;padding:14px 16px calc(10px);border-bottom:1px solid var(--line)}
+.dot{width:12px;height:12px;border-radius:50%;background:#56708f;box-shadow:0 0 10px #56708f}
+h1{font-size:17px;letter-spacing:3px;margin:0}#state{margin-left:auto;font-size:12px;color:var(--muted);letter-spacing:1px}
+#feed{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:88%;padding:9px 13px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.user{align-self:flex-end;background:#174779;border:1px solid #2e6ca9}.jarvis{align-self:flex-start;background:#14263b;border:1px solid var(--line)}
+.system{align-self:center;background:#3a2a12;border:1px solid #6b5120;color:var(--warn);font-size:14px}
+.label{display:block;font-size:10px;letter-spacing:1px;color:#8bbce9;margin-bottom:2px}
+.thinking{color:var(--muted);font-style:italic}
+form{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:#0b1626}
+input{flex:1;min-width:0;background:#071321;color:#fff;border:1px solid var(--line);border-radius:22px;padding:12px 16px;font-size:16px;outline:none}
+button{background:#1677cf;color:#fff;border:0;border-radius:22px;padding:0 18px;font-size:15px;font-weight:600}
+.hint{color:var(--muted);font-size:13px;text-align:center;margin-top:20px}
+</style>
+</head>
+<body>
+<header><div class="dot" id="dot"></div><h1>JARVIS</h1><div id="state">connecting…</div></header>
+<div id="feed"><div class="hint" id="hint">Type a message, or tap the microphone on your keyboard to speak.</div></div>
+<form id="form"><input id="msg" autocomplete="off" maxlength="2000" placeholder="Ask JARVIS…" required><button>Send</button></form>
+<script>
+const $ = id => document.getElementById(id);
+const COLORS = {sleeping:"#56708f", listening:"#4ca3ff", recognizing:"#7fd0ff", thinking:"#b48cff", speaking:"#8de0b0", mic_error:"#ff9292", starting:"#ffd27d", off:"#3a4a5e"};
+let thinking = null, lastId = 0;
+function setState(s) {
+  $("state").textContent = (s === "off" ? "voice off" : s).toUpperCase();
+  const c = COLORS[s] || "#56708f"; $("dot").style.background = c; $("dot").style.boxShadow = "0 0 10px " + c;
+}
+function add(role, text, source) {
+  $("hint")?.remove();
+  const box = document.createElement("div"); box.className = "msg " + role;
+  const label = document.createElement("span"); label.className = "label";
+  label.textContent = (role === "user" ? "YOU" : role === "jarvis" ? "JARVIS" : "") +
+    (source === "phone" ? " · 📱" : source === "voice" ? " · 🎙" : source === "text" ? " · 💻" : "");
+  const body = document.createElement("div"); body.textContent = text;
+  box.append(label, body);
+  if (thinking && role !== "user") { thinking.remove(); thinking = null; }
+  $("feed").append(box); if (thinking) $("feed").append(thinking);
+  $("feed").scrollTop = $("feed").scrollHeight;
+}
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const message = $("msg").value.trim(); if (!message) return;
+  $("msg").value = "";
+  thinking = Object.assign(document.createElement("div"), {className: "thinking", textContent: "JARVIS is thinking…"});
+  try {
+    const r = await fetch("/api/chat", {method: "POST", headers: {"Content-Type": "application/json", "X-JARVIS": "1"}, body: JSON.stringify({message})});
+    if (r.status === 401) location.reload();
+  } catch { add("system", "Can't reach JARVIS. Is the computer on and on the same Wi-Fi?"); }
+});
+function connect() {
+  const es = new EventSource("/api/events?after=" + lastId);
+  es.onmessage = m => {
+    const e = JSON.parse(m.data); if (e.id <= lastId) return; lastId = e.id;
+    if (e.type === "message") add(e.role, e.text, e.source);
+    else if (e.type === "voice_state") setState(e.state);
+    else if (e.type === "reminder") { add("system", "⏰ " + e.text); navigator.vibrate?.([200, 100, 200]); }
+    else if (e.type === "error") add("system", e.message);
+    else if (e.type === "phone_unpaired") location.reload();
+  };
+  es.onerror = () => { $("state").textContent = "RECONNECTING…"; es.close(); setTimeout(connect, 3000); };
+}
+fetch("/api/state").then(r => r.status === 401 ? location.reload() : r.json()).then(s => s && setState(s.voice.state)).catch(() => {});
+connect();
+</script>
+</body>
+</html>

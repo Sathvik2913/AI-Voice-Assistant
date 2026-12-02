@@ -31,7 +31,7 @@ button.secondary{background:#14263b;border:1px solid var(--line)}button.danger{b
 button:disabled{opacity:.45;cursor:not-allowed}.wide{grid-column:1/-1}
 /* Gauges */
 .gauge{margin:10px 0}.gauge .top{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
-.bar{height:7px;background:#1a2c44;border-radius:5px;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;width:0;background:var(--blue);transition:width .6s}
+.bar{height:7px;background:#1a2c44;border-radius:5px;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;width:0;background:var(--blue)}
 .bar i.hi{background:var(--warn)}.bar i.crit{background:var(--bad)}
 /* Conversation */
 #feed{display:flex;flex-direction:column;gap:12px}
@@ -97,7 +97,7 @@ h4{margin:14px 0 6px;font-size:12px;letter-spacing:1px;color:#8bbce9}.hint{color
 
   <!-- Right: tabs -->
   <section class="panel">
-    <div class="tabs" id="tabs"><button data-tab="activity" class="on">ACTIVITY</button><button data-tab="planner">PLANNER</button><button data-tab="memory">MEMORY</button></div>
+    <div class="tabs" id="tabs"><button data-tab="activity" class="on">ACTIVITY</button><button data-tab="planner">PLANNER</button><button data-tab="memory">MEMORY</button><button data-tab="phone">PHONE</button></div>
     <div class="pb">
       <div class="tab on" id="tab-activity"><div id="log"><div class="empty">Tool actions, reminders and alerts appear here.</div></div></div>
       <div class="tab" id="tab-planner">
@@ -114,6 +114,19 @@ h4{margin:14px 0 6px;font-size:12px;letter-spacing:1px;color:#8bbce9}.hint{color
           <button type="submit">Add</button>
         </form>
         <div id="memList"></div>
+      </div>
+      <div class="tab" id="tab-phone">
+        <h4 style="margin-top:0">📱 Phone companion page</h4>
+        <div id="pairOff" class="hint">Phone access is off. To chat with JARVIS from your phone over home Wi-Fi, set <b>PHONE_ACCESS=true</b> in .env and restart JARVIS.</div>
+        <div id="pairOn" style="display:none">
+          <p class="hint">Scan with the phone's camera (same Wi-Fi). The phone stays paired for 30 days.</p>
+          <div style="text-align:center"><img id="pairQr" alt="Pairing QR code" style="width:200px;height:200px;border-radius:10px"></div>
+          <p class="hint" style="word-break:break-all">Or open: <span id="pairUrl"></span></p>
+          <button class="secondary" id="btnNewKey" style="width:100%">New pairing key (un-pairs all phones)</button>
+        </div>
+        <h4>🔌 Phone control (ADB)</h4>
+        <div id="adbStatus" class="hint">Checking…</div>
+        <p class="hint">Setup once: install Android platform-tools, enable <b>Developer options → USB debugging</b> on the phone, connect by USB and tap <b>Allow</b>. Then ask: “what's my phone battery?”, “any new notifications on my phone?”, “open YouTube on my phone”, “pause the music on my phone”.</p>
       </div>
     </div>
   </section>
@@ -167,7 +180,7 @@ function addMsg(role, text, source, actions) {
   $("feedEmpty")?.remove();
   const box = el("div", "msg " + role);
   const who = role === "user" ? "YOU" : role === "jarvis" ? "JARVIS" : "SYSTEM";
-  box.append(el("span", "label", who + (source === "voice" ? " · 🎙" : source === "text" ? " · ⌨" : "")), el("div", null, text));
+  box.append(el("span", "label", who + (source === "voice" ? " · 🎙" : source === "text" ? " · ⌨" : source === "phone" ? " · 📱" : "")), el("div", null, text));
   if (actions && actions.length) {
     const chips = el("div", "chips");
     for (const a of actions) chips.append(el("span", "chip" + (a.result && a.result.ok === false ? " fail" : ""), a.tool.replaceAll("_", " ")));
@@ -298,7 +311,32 @@ $("memForm").addEventListener("submit", async e => {
 });
 handlers.memory_changed = refreshMemory;
 
-window.JARVIS_TAB_OPENED = {planner: refreshPlanner, memory: refreshMemory};
+// ---------- phone (v0.7) ----------
+function showPairing(p) {
+  $("pairOff").style.display = p.enabled ? "none" : "";
+  $("pairOn").style.display = p.enabled ? "" : "none";
+  if (p.enabled) {
+    $("pairUrl").textContent = p.urls[0] || "no Wi-Fi/Ethernet address found";
+    if (p.qr_svg) $("pairQr").src = p.qr_svg;
+  }
+}
+async function refreshPhone() {
+  try { showPairing(await api("/api/phone/pairing")); } catch {}
+  try {
+    const a = await api("/api/phone/adb");
+    const box = $("adbStatus");
+    if (!a.adb_installed) box.textContent = "ADB is not installed on this computer.";
+    else if (a.error) box.textContent = a.error;
+    else if (!a.devices.length) box.textContent = "ADB is installed. No phone connected.";
+    else box.textContent = a.devices.map(d => `${d.model || d.serial}: ${d.state === "device" ? "connected ✅" : d.state}`).join(" · ");
+  } catch {}
+}
+$("btnNewKey").onclick = async () => {
+  if (!confirm("Create a new pairing key? Every paired phone will need to scan the new QR code.")) return;
+  try { showPairing(await post("/api/phone/new-key")); } catch (e) { systemMsg(e.message); }
+};
+
+window.JARVIS_TAB_OPENED = {planner: refreshPlanner, memory: refreshMemory, phone: refreshPhone};
 handlers.planner_changed = refreshPlanner;
 handlers.reminder = e => {
   addMsg("system", "⏰ " + e.text);

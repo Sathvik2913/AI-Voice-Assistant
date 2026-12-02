@@ -8,7 +8,7 @@ turned into an error result, so a failing tool never crashes JARVIS.
 from google.genai import types
 
 from security.permissions import is_tool_allowed, requires_confirmation
-from tools import computer, files, memory_tools, productivity, system, web
+from tools import android, computer, files, memory_tools, productivity, system, web
 from tools.base import Tool, b, i, normalize, s, validate
 
 APP = s("The application.", enum=computer.APP_NAMES)
@@ -91,6 +91,16 @@ TOOLS = [
     Tool("search_past_conversations", "Search earlier conversations with the user (older than the "
          "current conversation) for some words.", memory_tools.search_past_conversations,
          {"query": s("Words to look for.", minLength=2, maxLength=200)}, ("query",)),
+
+    # --- Android phone (ADB) ---
+    Tool("get_phone_status", "The connected Android phone's model, Android version, battery and storage.",
+         android.get_phone_status),
+    Tool("get_phone_notifications", "Recent notifications on the connected Android phone.",
+         android.get_phone_notifications, {"limit": i("How many (1-15).", minimum=1, maximum=15)}),
+    Tool("phone_open_app", "Open an allowed app on the connected Android phone.", android.phone_open_app,
+         {"app": s("The app.", enum=sorted(android.PHONE_APPS))}, ("app",)),
+    Tool("phone_media_control", "Media and volume keys on the connected Android phone.",
+         android.phone_media_control, {"action": s("The key.", enum=sorted(android.MEDIA_KEYS))}, ("action",)),
 
     # --- Documents ---
     Tool("search_files", "Search the user's Desktop, Documents, Downloads, Pictures, Music and Videos "

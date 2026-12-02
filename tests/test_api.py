@@ -50,7 +50,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(routes, "initialize_database", lambda: None)
     bus = EventBus()
     monkeypatch.setattr(routes, "bus", bus)
-    with TestClient(routes.app, base_url="http://127.0.0.1:8000") as c:
+    with TestClient(routes.app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000)) as c:
         routes.services.assistant = FakeAssistant()
         routes.services.voice = FakeVoice()
         c.bus = bus

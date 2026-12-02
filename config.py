@@ -17,6 +17,12 @@ class Settings:
     # Wikipedia's API policy requires contact details (an email or URL) in the
     # User-Agent; Wikipedia lookups are disabled until this is set.
     wikipedia_contact = os.getenv("WIKIPEDIA_CONTACT", "").strip()
+    # Let paired phones on the home network use JARVIS (listens on all network
+    # adapters instead of only this computer). Off by default.
+    phone_access = os.getenv("PHONE_ACCESS", "false").strip().lower() in ("1", "true", "yes")
+    # Android Debug Bridge for phone control. Empty = look on PATH and in the Android SDK.
+    adb_path = os.getenv("ADB_PATH", "").strip()
+    adb_serial = os.getenv("ADB_SERIAL", "").strip()   # pick a phone if several are connected
 
     @property
     def database_path(self):
