@@ -29,6 +29,10 @@ class Settings:
     voice_rate = int(os.getenv("VOICE_RATE", "1") or 0)
     # Go back to sleep after this many minutes with no speech while awake (0 = never).
     auto_sleep_minutes = float(os.getenv("AUTO_SLEEP_MINUTES", "5") or 0)
+    # Internet lookups: default place for weather, news edition and search region.
+    home_location = os.getenv("HOME_LOCATION", "").strip()
+    news_region = os.getenv("NEWS_REGION", "IN:en").strip()          # Google News edition, COUNTRY:language
+    search_region = os.getenv("SEARCH_REGION", "in-en").strip()      # web search region, country-language
     # Wikipedia's API policy requires contact details (an email or URL) in the
     # User-Agent; Wikipedia lookups are disabled until this is set.
     wikipedia_contact = os.getenv("WIKIPEDIA_CONTACT", "").strip()

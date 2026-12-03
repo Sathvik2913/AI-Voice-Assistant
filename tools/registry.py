@@ -8,7 +8,7 @@ turned into an error result, so a failing tool never crashes JARVIS.
 from google.genai import types
 
 from security.permissions import is_tool_allowed, requires_confirmation
-from tools import android, computer, files, memory_tools, productivity, system, web
+from tools import android, computer, files, internet, memory_tools, productivity, system, web
 from tools.base import Tool, b, i, normalize, s, validate
 
 APP = s("The application.", enum=computer.APP_NAMES)
@@ -41,7 +41,24 @@ TOOLS = [
     # --- Web ---
     Tool("open_website", "Open a website in the user's browser.", web.open_website,
          {"url": s("The website address, e.g. https://www.bbc.com or youtube.com.", maxLength=500)}, ("url",)),
-    Tool("search_web", "Open a web search for the query in the user's browser.", web.search_web,
+    Tool("web_search", "Search the internet and get the top results (title, link, snippet) to answer "
+         "questions about current events, facts you're unsure of, prices, scores, releases and anything "
+         "recent. Follow up with read_webpage on a result when the snippets aren't enough.",
+         internet.web_search,
+         {"query": s("What to search for.", minLength=1, maxLength=300),
+          "max_results": i("How many results (1-8).", minimum=1, maximum=8)}, ("query",)),
+    Tool("get_weather", "Current weather and forecast for a place. Leave place empty for the user's home.",
+         internet.get_weather,
+         {"place": s("City or town, e.g. 'Hyderabad' or 'London, UK'.", maxLength=100),
+          "days": i("Forecast days including today (1-7).", minimum=1, maximum=7)}),
+    Tool("get_news", "Latest news headlines from the user's country edition (India by default). topic: "
+         "leave empty for today's top stories (also for 'news in India' / 'today's news'), a section "
+         "(world, nation, business, technology, entertainment, sports, science, health) or search words.",
+         internet.get_news,
+         {"topic": s("Section or search words.", maxLength=100),
+          "limit": i("How many headlines (1-15).", minimum=1, maximum=15)}),
+    Tool("search_web", "Open a web search in the user's browser (only when they want to see it themselves).",
+         web.search_web,
          {"query": s("What to search for.", minLength=1, maxLength=300)}, ("query",)),
     Tool("read_webpage", "Download a public web page and return its text, to summarise or answer from.",
          web.read_webpage, {"url": s("The page address.", maxLength=500)}, ("url",)),

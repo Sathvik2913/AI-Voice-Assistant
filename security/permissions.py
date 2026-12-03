@@ -12,6 +12,8 @@ AUTOMATIC_TOOLS = {
     "get_top_processes", "get_current_datetime",
     # Web
     "open_website", "search_web", "read_webpage", "wikipedia_summary",
+    # Live internet information (read-only)
+    "web_search", "get_weather", "get_news",
     # Notes, tasks, reminders
     "add_note", "list_notes", "search_notes",
     "add_task", "list_tasks", "complete_task",
